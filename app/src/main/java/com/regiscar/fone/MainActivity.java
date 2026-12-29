@@ -189,6 +189,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        ScreenOrientationHelper.applyToActivity(this);
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         applyImmersiveUi();
@@ -212,8 +213,16 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    public void onConfigurationChanged(android.content.res.Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        buildRootLayout();
+        switchTab(activeTab);
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
+        ScreenOrientationHelper.applyToActivity(this);
         applyImmersiveUi();
         updateBtStatusViews();
         updateMissedTabBadge();
@@ -356,12 +365,16 @@ public class MainActivity extends Activity {
     }
 
     private View buildTopBar() {
+        boolean isPort = ScreenOrientationHelper.isPortrait(this);
+        LinearLayout wrap = new LinearLayout(this);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+        wrap.setBackgroundColor(BG_TOPBAR);
+        wrap.setPadding(dp(12), dp(8), dp(12), dp(8));
+
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setBackgroundColor(BG_TOPBAR);
-        bar.setPadding(dp(14), dp(8), dp(14), dp(8));
-        bar.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(62)));
+        bar.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46)));
 
         // Brand
         TextView brand = new TextView(this);
@@ -369,28 +382,40 @@ public class MainActivity extends Activity {
         brand.setTextColor(ACCENT);
         brand.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
         brand.setTypeface(Typeface.DEFAULT_BOLD);
-        brand.setPadding(dp(4), 0, dp(14), 0);
+        brand.setPadding(dp(4), 0, dp(12), 0);
         bar.addView(brand);
 
+        LinearLayout tabsHolder = isPort ? new LinearLayout(this) : bar;
+        if (isPort) {
+            tabsHolder.setOrientation(LinearLayout.HORIZONTAL);
+            tabsHolder.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout.LayoutParams thp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
+            thp.topMargin = dp(8);
+            tabsHolder.setLayoutParams(thp);
+        }
+
         // Tabs
-        String[] labels = new String[]{"Teclado & Favoritos", "Contatos", "Chamadas", "Bluetooth"};
+        String[] labels = isPort
+                ? new String[]{"Teclado", "Contatos", "Chamadas", "Bluetooth"}
+                : new String[]{"Teclado & Favoritos", "Contatos", "Chamadas", "Bluetooth"};
         for (int i = 0; i < labels.length; i++) {
             final int idx = i;
             TextView t = new TextView(this);
             t.setText(labels[i]);
-            t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+            t.setTextSize(TypedValue.COMPLEX_UNIT_SP, isPort ? 13 : 14);
             t.setTypeface(Typeface.DEFAULT_BOLD);
             t.setGravity(Gravity.CENTER);
-            t.setPadding(dp(14), dp(8), dp(14), dp(8));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(42));
-            lp.rightMargin = dp(8);
+            t.setPadding(dp(isPort ? 8 : 14), dp(8), dp(isPort ? 8 : 14), dp(8));
+            LinearLayout.LayoutParams lp = isPort
+                    ? new LinearLayout.LayoutParams(0, dp(40), 1f)
+                    : new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(42));
+            if (i < labels.length - 1 || !isPort) lp.rightMargin = dp(6);
             t.setLayoutParams(lp);
             t.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) { switchTab(idx); }
             });
             tabButtons[i] = t;
-            bar.addView(t);
+            tabsHolder.addView(t);
         }
 
         // Spacer
@@ -403,13 +428,13 @@ public class MainActivity extends Activity {
         btStatusPill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         btStatusPill.setTypeface(Typeface.DEFAULT_BOLD);
         btStatusPill.setGravity(Gravity.CENTER);
-        btStatusPill.setPadding(dp(12), dp(6), dp(12), dp(6));
+        btStatusPill.setPadding(dp(10), dp(6), dp(10), dp(6));
         btStatusPill.setSingleLine(true);
         btStatusPill.setEllipsize(TextUtils.TruncateAt.END);
-        btStatusPill.setMaxWidth(dp(235));
+        btStatusPill.setMaxWidth(dp(isPort ? 170 : 235));
         LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, dp(36));
-        bp.rightMargin = dp(8);
+        bp.rightMargin = dp(6);
         btStatusPill.setLayoutParams(bp);
         btStatusPill.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { switchTab(TAB_BLUETOOTH); }
@@ -417,9 +442,9 @@ public class MainActivity extends Activity {
         bar.addView(btStatusPill);
 
         // Update button
-        TextView btnUpd = makePillButton("Atualizar", BG_ELEV, TEXT_PRI, BORDER, 13);
-        LinearLayout.LayoutParams ulp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38));
-        ulp.rightMargin = dp(8);
+        TextView btnUpd = makePillButton("Atualizar", BG_ELEV, TEXT_PRI, BORDER, 12);
+        LinearLayout.LayoutParams ulp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36));
+        ulp.rightMargin = dp(6);
         btnUpd.setLayoutParams(ulp);
         btnUpd.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { checkUpdatesDialog(); }
@@ -427,15 +452,17 @@ public class MainActivity extends Activity {
         bar.addView(btnUpd);
 
         // Home button
-        TextView btnHome = makePillButton("Home", Color.parseColor("#1D334A"), ACCENT, ACCENT, 13);
-        btnHome.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38)));
+        TextView btnHome = makePillButton("Home", Color.parseColor("#1D334A"), ACCENT, ACCENT, 12);
+        btnHome.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36)));
         btnHome.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { goHome(); }
         });
         bar.addView(btnHome);
 
+        wrap.addView(bar);
+        if (isPort) wrap.addView(tabsHolder);
         updateBtStatusViews();
-        return bar;
+        return wrap;
     }
 
     private void switchTab(int tab) {
@@ -523,16 +550,20 @@ public class MainActivity extends Activity {
     // TAB 0: DIALER & FAVORITES
     // =========================================================================
     private View buildDialerTab() {
+        boolean isPort = ScreenOrientationHelper.isPortrait(this);
         LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setPadding(dp(14), dp(12), dp(14), dp(12));
+        row.setOrientation(isPort ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        row.setPadding(dp(12), dp(10), dp(12), dp(10));
         row.setLayoutParams(new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // ---- LEFT: DIALER CARD (52%) ----
+        // ---- LEFT/TOP: DIALER CARD ----
         LinearLayout leftCard = makeCard(dp(14));
-        LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 52f);
-        llp.rightMargin = dp(12);
+        LinearLayout.LayoutParams llp = isPort
+                ? new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 58f)
+                : new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 52f);
+        if (isPort) llp.bottomMargin = dp(10);
+        else llp.rightMargin = dp(12);
         leftCard.setLayoutParams(llp);
 
         // Display box
@@ -723,9 +754,11 @@ public class MainActivity extends Activity {
         leftCard.addView(actions);
         row.addView(leftCard);
 
-        // ---- RIGHT: FAVORITES QUICK DIAL CARD (48%) ----
+        // ---- RIGHT/BOTTOM: FAVORITES QUICK DIAL CARD ----
         LinearLayout rightCard = makeCard(dp(14));
-        rightCard.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 48f));
+        rightCard.setLayoutParams(isPort
+                ? new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 42f)
+                : new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 48f));
 
         LinearLayout favHdr = new LinearLayout(this);
         favHdr.setOrientation(LinearLayout.HORIZONTAL);
@@ -1338,17 +1371,21 @@ public class MainActivity extends Activity {
     // TAB 3: BLUETOOTH & EMERGENCY
     // =========================================================================
     private View buildBluetoothTab() {
+        boolean isPort = ScreenOrientationHelper.isPortrait(this);
         LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setPadding(dp(14), dp(12), dp(14), dp(12));
+        row.setOrientation(isPort ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        row.setPadding(dp(12), dp(10), dp(12), dp(10));
         row.setLayoutParams(new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // ---- LEFT (58%): Bluetooth Controls + Paired Devices ----
+        // ---- LEFT/TOP: Bluetooth Controls + Paired Devices ----
         LinearLayout leftCol = new LinearLayout(this);
         leftCol.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 58f);
-        llp.rightMargin = dp(12);
+        LinearLayout.LayoutParams llp = isPort
+                ? new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 52f)
+                : new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 58f);
+        if (isPort) llp.bottomMargin = dp(10);
+        else llp.rightMargin = dp(12);
         leftCol.setLayoutParams(llp);
 
         // Connection status card
@@ -1461,10 +1498,12 @@ public class MainActivity extends Activity {
         leftCol.addView(pairedCard);
         row.addView(leftCol);
 
-        // ---- RIGHT (42%): Emergency Brasil + SWC Info ----
+        // ---- RIGHT/BOTTOM: Emergency Brasil + SWC Info ----
         LinearLayout rightCol = new LinearLayout(this);
         rightCol.setOrientation(LinearLayout.VERTICAL);
-        rightCol.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 42f));
+        rightCol.setLayoutParams(isPort
+                ? new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 48f)
+                : new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 42f));
 
         LinearLayout emCard = makeCard(dp(14));
         LinearLayout.LayoutParams eclp = new LinearLayout.LayoutParams(
@@ -1640,20 +1679,22 @@ public class MainActivity extends Activity {
         overlay.setBackgroundColor(Color.parseColor("#F4080D14"));
         overlay.setClickable(true);
 
+        boolean isPortCall = ScreenOrientationHelper.isPortrait(this);
         LinearLayout centerRow = new LinearLayout(this);
-        centerRow.setOrientation(LinearLayout.HORIZONTAL);
+        centerRow.setOrientation(isPortCall ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
         centerRow.setGravity(Gravity.CENTER);
-        centerRow.setPadding(dp(28), dp(24), dp(28), dp(24));
+        centerRow.setPadding(dp(isPortCall ? 18 : 28), dp(20), dp(isPortCall ? 18 : 28), dp(20));
         centerRow.setLayoutParams(new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // Left: Main Call Card
+        // Main Call Card
         LinearLayout callCard = new LinearLayout(this);
         callCard.setOrientation(LinearLayout.VERTICAL);
         callCard.setGravity(Gravity.CENTER_HORIZONTAL);
         callCard.setBackground(roundRect(BG_CARD, ACCENT, dp(20), dp(2)));
-        callCard.setPadding(dp(32), dp(26), dp(32), dp(26));
-        callCard.setLayoutParams(new LinearLayout.LayoutParams(dp(580), ViewGroup.LayoutParams.WRAP_CONTENT));
+        callCard.setPadding(dp(26), dp(22), dp(26), dp(22));
+        callCard.setLayoutParams(new LinearLayout.LayoutParams(
+                isPortCall ? ViewGroup.LayoutParams.MATCH_PARENT : dp(580), ViewGroup.LayoutParams.WRAP_CONTENT));
 
         inCallAvatar = makeAvatar("R", dp(88), 32);
         callCard.addView(inCallAvatar);
@@ -1782,10 +1823,12 @@ public class MainActivity extends Activity {
 
         centerRow.addView(callCard);
 
-        // Right: Optional DTMF keypad panel
+        // Optional DTMF keypad panel
         inCallDtmfPanel = makeCard(dp(16));
-        LinearLayout.LayoutParams dtp = new LinearLayout.LayoutParams(dp(340), ViewGroup.LayoutParams.WRAP_CONTENT);
-        dtp.leftMargin = dp(18);
+        LinearLayout.LayoutParams dtp = new LinearLayout.LayoutParams(
+                isPortCall ? ViewGroup.LayoutParams.MATCH_PARENT : dp(340), ViewGroup.LayoutParams.WRAP_CONTENT);
+        if (isPortCall) dtp.topMargin = dp(14);
+        else dtp.leftMargin = dp(18);
         inCallDtmfPanel.setLayoutParams(dtp);
         inCallDtmfPanel.setVisibility(View.GONE);
 
