@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#0B1320"
+        android:pathData="M20,0 L88,0 A20,20 0 0,1 108,20 L108,88 A20,20 0 0,1 88,108 L20,108 A20,20 0 0,1 0,88 L0,20 A20,20 0 0,1 20,0 Z" />
+    <path
+        android:fillColor="#00D4FF"
+        android:fillAlpha="0.16"
+        android:pathData="M54,10 A44,44 0 1,0 54,98 A44,44 0 1,0 54,10 Z" />
+    <!-- Phone handset -->
+    <path
+        android:fillColor="#2EE59D"
+        android:pathData="M34.5,27 C31.5,27 28.5,29.5 27.5,33 C25.8,39 28,49.5 36.5,58 C45,66.5 55.5,68.7 61.5,67 C65,66 67.5,63 67.5,60 L67.5,54.5 C67.5,52.5 66,51 64,50.5 L56.5,48.8 C54.7,48.4 52.8,49.2 51.8,50.8 L49.5,54.2 C44.5,51.8 40.2,47.5 37.8,42.5 L41.2,40.2 C42.8,39.2 43.6,37.3 43.2,35.5 L41.5,28 C41,26 39.5,24.5 37.5,24.5 L34.5,27 Z" />
+    <!-- Bluetooth rune accent top-right -->
+    <path
+        android:strokeColor="#00D4FF"
+        android:strokeWidth="4.2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:fillColor="#00000000"
+        android:pathData="M68,26 L80,36 L74,42 L74,20 L80,26 L68,36" />
+</vector>
