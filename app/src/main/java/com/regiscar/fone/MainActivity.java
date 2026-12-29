@@ -375,13 +375,13 @@ public class MainActivity extends Activity {
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46)));
+        bar.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52)));
 
         // Brand
         TextView brand = new TextView(this);
         brand.setText("REGISCAR FONE");
         brand.setTextColor(ACCENT);
-        brand.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        brand.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
         brand.setTypeface(Typeface.DEFAULT_BOLD);
         brand.setPadding(dp(4), 0, dp(12), 0);
         bar.addView(brand);
@@ -390,12 +390,12 @@ public class MainActivity extends Activity {
         if (isPort) {
             tabsHolder.setOrientation(LinearLayout.HORIZONTAL);
             tabsHolder.setGravity(Gravity.CENTER_VERTICAL);
-            LinearLayout.LayoutParams thp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
+            LinearLayout.LayoutParams thp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(50));
             thp.topMargin = dp(8);
             tabsHolder.setLayoutParams(thp);
         }
 
-        // Tabs
+        // DRIVE-SAFE 2.0 Tabs (50dp tall, bold 15sp, generous 8dp gaps)
         String[] labels = isPort
                 ? new String[]{"Teclado", "Contatos", "Chamadas", "Bluetooth"}
                 : new String[]{"Teclado & Favoritos", "Contatos", "Chamadas", "Bluetooth"};
@@ -403,14 +403,14 @@ public class MainActivity extends Activity {
             final int idx = i;
             TextView t = new TextView(this);
             t.setText(labels[i]);
-            t.setTextSize(TypedValue.COMPLEX_UNIT_SP, isPort ? 13 : 14);
+            t.setTextSize(TypedValue.COMPLEX_UNIT_SP, isPort ? 14 : 15);
             t.setTypeface(Typeface.DEFAULT_BOLD);
             t.setGravity(Gravity.CENTER);
-            t.setPadding(dp(isPort ? 8 : 14), dp(8), dp(isPort ? 8 : 14), dp(8));
+            t.setPadding(dp(isPort ? 8 : 16), dp(10), dp(isPort ? 8 : 16), dp(10));
             LinearLayout.LayoutParams lp = isPort
-                    ? new LinearLayout.LayoutParams(0, dp(40), 1f)
-                    : new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(42));
-            if (i < labels.length - 1 || !isPort) lp.rightMargin = dp(6);
+                    ? new LinearLayout.LayoutParams(0, dp(48), 1f)
+                    : new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48));
+            if (i < labels.length - 1 || !isPort) lp.rightMargin = dp(8);
             t.setLayoutParams(lp);
             t.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) { switchTab(idx); }
@@ -426,16 +426,16 @@ public class MainActivity extends Activity {
 
         // BT Status Pill
         btStatusPill = new TextView(this);
-        btStatusPill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        btStatusPill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         btStatusPill.setTypeface(Typeface.DEFAULT_BOLD);
         btStatusPill.setGravity(Gravity.CENTER);
-        btStatusPill.setPadding(dp(10), dp(6), dp(10), dp(6));
+        btStatusPill.setPadding(dp(12), dp(8), dp(12), dp(8));
         btStatusPill.setSingleLine(true);
         btStatusPill.setEllipsize(TextUtils.TruncateAt.END);
         btStatusPill.setMaxWidth(dp(isPort ? 170 : 235));
         LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, dp(36));
-        bp.rightMargin = dp(6);
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(46));
+        bp.rightMargin = dp(8);
         btStatusPill.setLayoutParams(bp);
         btStatusPill.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { switchTab(TAB_BLUETOOTH); }
@@ -443,9 +443,9 @@ public class MainActivity extends Activity {
         bar.addView(btStatusPill);
 
         // Update button
-        TextView btnUpd = makePillButton("Atualizar", BG_ELEV, TEXT_PRI, BORDER, 12);
-        LinearLayout.LayoutParams ulp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36));
-        ulp.rightMargin = dp(6);
+        TextView btnUpd = makePillButton("Atualizar", BG_ELEV, TEXT_PRI, BORDER, 13);
+        LinearLayout.LayoutParams ulp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(46));
+        ulp.rightMargin = dp(8);
         btnUpd.setLayoutParams(ulp);
         btnUpd.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { checkUpdatesDialog(); }
@@ -453,8 +453,8 @@ public class MainActivity extends Activity {
         bar.addView(btnUpd);
 
         // Home button
-        TextView btnHome = makePillButton("Home", Color.parseColor("#1D334A"), ACCENT, ACCENT, 12);
-        btnHome.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36)));
+        TextView btnHome = makePillButton("Home", Color.parseColor("#1D334A"), ACCENT, ACCENT, 14);
+        btnHome.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(46)));
         btnHome.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { goHome(); }
         });
@@ -604,10 +604,10 @@ public class MainActivity extends Activity {
         TextView btnBack = new TextView(this);
         btnBack.setText("⌫");
         btnBack.setTextColor(TEXT_PRI);
-        btnBack.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24);
+        btnBack.setTextSize(TypedValue.COMPLEX_UNIT_SP, 26);
         btnBack.setGravity(Gravity.CENTER);
-        btnBack.setBackground(roundRect(BG_ELEV, BORDER, dp(10), dp(1)));
-        btnBack.setLayoutParams(new LinearLayout.LayoutParams(dp(64), dp(54)));
+        btnBack.setBackground(roundRect(BG_ELEV, BORDER, dp(12), dp(1)));
+        btnBack.setLayoutParams(new LinearLayout.LayoutParams(dp(74), dp(60)));
         btnBack.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 if (dialedBuffer.length() > 0) {
@@ -649,7 +649,7 @@ public class MainActivity extends Activity {
             kr.setOrientation(LinearLayout.HORIZONTAL);
             LinearLayout.LayoutParams klp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
-            if (r < 3) klp.bottomMargin = dp(8);
+            if (r < 3) klp.bottomMargin = dp(10);
             kr.setLayoutParams(klp);
 
             for (int c = 0; c < 3; c++) {
@@ -658,16 +658,16 @@ public class MainActivity extends Activity {
                 LinearLayout key = new LinearLayout(this);
                 key.setOrientation(LinearLayout.VERTICAL);
                 key.setGravity(Gravity.CENTER);
-                key.setBackground(roundRect(BG_ELEV, BORDER, dp(12), dp(1)));
+                key.setBackground(roundRect(BG_ELEV, BORDER, dp(14), dp(1)));
                 LinearLayout.LayoutParams kp = new LinearLayout.LayoutParams(
                         0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
-                if (c < 2) kp.rightMargin = dp(8);
+                if (c < 2) kp.rightMargin = dp(10);
                 key.setLayoutParams(kp);
 
                 TextView td = new TextView(this);
                 td.setText(d);
                 td.setTextColor(TEXT_PRI);
-                td.setTextSize(TypedValue.COMPLEX_UNIT_SP, 25);
+                td.setTextSize(TypedValue.COMPLEX_UNIT_SP, 28);
                 td.setTypeface(Typeface.DEFAULT_BOLD);
                 td.setGravity(Gravity.CENTER);
                 key.addView(td);
@@ -708,32 +708,41 @@ public class MainActivity extends Activity {
         }
         leftCard.addView(keypadBox);
 
-        // Action row: Ligar + Salvar + Limpar
+        // DRIVE-SAFE 2.0 Action row: GIANT 66dp Ligar + Voz + Salvar + Limpar (10dp dead-zone gaps!)
         LinearLayout actions = new LinearLayout(this);
         actions.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(58));
-        alp.topMargin = dp(10);
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(66));
+        alp.topMargin = dp(12);
         actions.setLayoutParams(alp);
 
         TextView btnCall = new TextView(this);
-        btnCall.setText("LIGAR VIA BLUETOOTH");
+        btnCall.setText("📞 LIGAR");
         btnCall.setTextColor(GREEN_DARK);
-        btnCall.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        btnCall.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
         btnCall.setTypeface(Typeface.DEFAULT_BOLD);
         btnCall.setGravity(Gravity.CENTER);
-        btnCall.setBackground(roundRect(GREEN, GREEN, dp(12), 0));
-        LinearLayout.LayoutParams clp2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 2.2f);
-        clp2.rightMargin = dp(8);
+        btnCall.setBackground(roundRect(GREEN, GREEN, dp(14), 0));
+        LinearLayout.LayoutParams clp2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 2.0f);
+        clp2.rightMargin = dp(10);
         btnCall.setLayoutParams(clp2);
         btnCall.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { triggerDialOrRedial(); }
         });
         actions.addView(btnCall);
 
+        TextView btnVoice = makePillButton("🎤 VOZ", Color.parseColor("#12263A"), ACCENT, ACCENT, 15);
+        LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.15f);
+        vlp.rightMargin = dp(10);
+        btnVoice.setLayoutParams(vlp);
+        btnVoice.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { startVoiceDial(); }
+        });
+        actions.addView(btnVoice);
+
         TextView btnSave = makePillButton("+ Salvar", Color.parseColor("#172738"), ACCENT, BORDER, 14);
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.0f);
-        slp.rightMargin = dp(8);
+        slp.rightMargin = dp(10);
         btnSave.setLayoutParams(slp);
         btnSave.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
@@ -742,17 +751,8 @@ public class MainActivity extends Activity {
         });
         actions.addView(btnSave);
 
-        TextView btnVoice = makePillButton("🎤 Voz", Color.parseColor("#12263A"), ACCENT, ACCENT, 13);
-        LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.9f);
-        vlp.rightMargin = dp(8);
-        btnVoice.setLayoutParams(vlp);
-        btnVoice.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { startVoiceDial(); }
-        });
-        actions.addView(btnVoice);
-
-        TextView btnClear = makePillButton("Limpar", BG_ELEV, TEXT_SEC, BORDER, 13);
-        btnClear.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.75f));
+        TextView btnClear = makePillButton("Limpar", BG_ELEV, TEXT_SEC, BORDER, 14);
+        btnClear.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.85f));
         btnClear.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 dialedBuffer.setLength(0);
