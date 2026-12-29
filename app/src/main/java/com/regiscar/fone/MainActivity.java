@@ -85,6 +85,7 @@ public class MainActivity extends Activity {
     private static final int TAB_BLUETOOTH = 3;
 
     private static final int REQ_PERMS = 501;
+    private static final int REQ_VOICE_DIAL = 502;
 
     private FoneStore store;
     private BluetoothPhoneHelper btHelper;
@@ -741,8 +742,17 @@ public class MainActivity extends Activity {
         });
         actions.addView(btnSave);
 
+        TextView btnVoice = makePillButton("🎤 Voz", Color.parseColor("#12263A"), ACCENT, ACCENT, 13);
+        LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.9f);
+        vlp.rightMargin = dp(8);
+        btnVoice.setLayoutParams(vlp);
+        btnVoice.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { startVoiceDial(); }
+        });
+        actions.addView(btnVoice);
+
         TextView btnClear = makePillButton("Limpar", BG_ELEV, TEXT_SEC, BORDER, 13);
-        btnClear.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.8f));
+        btnClear.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.75f));
         btnClear.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 dialedBuffer.setLength(0);
@@ -801,8 +811,197 @@ public class MainActivity extends Activity {
         favScroll.addView(favoritesGridContainer);
         rightCard.addView(favScroll);
 
+        // Quick 1-Tap Emergency & Towing / Insurance Strip (Brasil 190/192/193/191 + Custom Guincho!)
+        LinearLayout emgBox = new LinearLayout(this);
+        emgBox.setOrientation(LinearLayout.VERTICAL);
+        emgBox.setPadding(dp(8), dp(8), dp(8), dp(6));
+        emgBox.setBackground(roundRect(Color.parseColor("#1C1216"), Color.parseColor("#4D232A"), dp(12), dp(1)));
+        LinearLayout.LayoutParams eblp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        eblp.topMargin = dp(8);
+        emgBox.setLayoutParams(eblp);
+
+        TextView emgLbl = new TextView(this);
+        emgLbl.setText("🚨 EMERGÊNCIA & GUINCHO (1 TOQUE • SEGURE GUINCHO P/ EDITAR)");
+        emgLbl.setTextColor(Color.parseColor("#FF8A80"));
+        emgLbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+        emgLbl.setTypeface(Typeface.DEFAULT_BOLD);
+        emgLbl.setPadding(0, 0, 0, dp(6));
+        emgBox.addView(emgLbl);
+
+        LinearLayout emgRow = new LinearLayout(this);
+        emgRow.setOrientation(LinearLayout.HORIZONTAL);
+        emgRow.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(38)));
+
+        final String[][] emgBtns = new String[][]{
+                {"190 Polícia", "190"},
+                {"192 SAMU", "192"},
+                {"193 Bomb.", "193"},
+                {"191 PRF", "191"}
+        };
+        for (int i = 0; i < emgBtns.length; i++) {
+            final String lbl = emgBtns[i][0];
+            final String num = emgBtns[i][1];
+            TextView b = makePillButton(lbl, Color.parseColor("#2B1419"), Color.parseColor("#FF8A80"), Color.parseColor("#5C252E"), 11);
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+            if (i > 0) blp.leftMargin = dp(5);
+            b.setLayoutParams(blp);
+            b.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) { confirmAndDialEmergency(lbl, num); }
+            });
+            emgRow.addView(b);
+        }
+
+        final String insPhone = store.getInsurancePhone();
+        final String insLabel = store.getInsuranceLabel();
+        TextView bGuincho = makePillButton(
+                TextUtils.isEmpty(insPhone) ? "🛻 + Guincho" : ("🛻 " + insLabel),
+                Color.parseColor("#2A2210"), AMBER, AMBER, 11);
+        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.3f);
+        glp.leftMargin = dp(5);
+        bGuincho.setLayoutParams(glp);
+        bGuincho.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                String p = store.getInsurancePhone();
+                if (TextUtils.isEmpty(p)) {
+                    openInsuranceEditorDialog();
+                } else {
+                    confirmAndDialEmergency(store.getInsuranceLabel(), p);
+                }
+            }
+        });
+        bGuincho.setOnLongClickListener(new View.OnLongClickListener() {
+            @Override public boolean onLongClick(View v) {
+                openInsuranceEditorDialog();
+                return true;
+            }
+        });
+        emgRow.addView(bGuincho);
+        emgBox.addView(emgRow);
+        rightCard.addView(emgBox);
+
         row.addView(rightCard);
         return row;
+    }
+
+    private void confirmAndDialEmergency(final String title, final String phone) {
+        new AlertDialog.Builder(this)
+                .setTitle("🚨 Discar para " + title + "?")
+                .setMessage("Número: " + phone + "\nConfirmar ligação via Bluetooth agora?")
+                .setPositiveButton("Ligar Agora", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) {
+                        startOutgoingCall(title, phone);
+                    }
+                })
+                .setNegativeButton("Cancelar", null)
+                .show();
+    }
+
+    private void openInsuranceEditorDialog() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(18), dp(12), dp(18), dp(8));
+        box.setBackgroundColor(BG_CARD);
+
+        final EditText etLbl = new EditText(this);
+        etLbl.setHint("Nome (ex: Porto Seguro, Guincho 24h)");
+        etLbl.setText(store.getInsuranceLabel());
+        etLbl.setTextColor(TEXT_PRI);
+        etLbl.setHintTextColor(TEXT_SEC);
+        box.addView(etLbl);
+
+        final EditText etNum = new EditText(this);
+        etNum.setHint("Telefone (ex: 08007270800)");
+        etNum.setText(store.getInsurancePhone());
+        etNum.setInputType(InputType.TYPE_CLASS_PHONE);
+        etNum.setTextColor(TEXT_PRI);
+        etNum.setHintTextColor(TEXT_SEC);
+        box.addView(etNum);
+
+        new AlertDialog.Builder(this)
+                .setTitle("🛻 Configurar Seguro / Guincho 24h")
+                .setView(box)
+                .setPositiveButton("Salvar", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) {
+                        store.saveInsuranceContact(etLbl.getText().toString(), etNum.getText().toString());
+                        Toast.makeText(MainActivity.this, "Contato de Seguro/Guincho salvo!", Toast.LENGTH_SHORT).show();
+                        switchTab(TAB_DIALER);
+                    }
+                })
+                .setNegativeButton("Cancelar", null)
+                .show();
+    }
+
+    private void startVoiceDial() {
+        try {
+            Intent i = new Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+            i.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                    android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+            i.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, "pt-BR");
+            i.putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT,
+                    "Diga o nome do contato ou número (ex: \"Ligar para Maria\")");
+            startActivityForResult(i, REQ_VOICE_DIAL);
+        } catch (Exception e) {
+            Toast.makeText(this, "Reconhecimento de voz não instalado nesta central Android.", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_VOICE_DIAL && resultCode == RESULT_OK && data != null) {
+            ArrayList<String> matches = data.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS);
+            if (matches == null || matches.isEmpty()) return;
+            String spoken = matches.get(0).trim();
+            String cleaned = spoken.toLowerCase(new Locale("pt", "BR"))
+                    .replace("ligar para ", "")
+                    .replace("chamar ", "")
+                    .replace("telefonar para ", "")
+                    .replace("discar para ", "")
+                    .replace("discar ", "")
+                    .trim();
+
+            // 1. Check if spoken text is a phone number
+            String digitsOnly = cleaned.replaceAll("[^0-9]", "");
+            if (digitsOnly.length() >= 3 && digitsOnly.length() >= cleaned.replace(" ", "").length() - 2) {
+                dialedBuffer.setLength(0);
+                dialedBuffer.append(digitsOnly);
+                updateDialerDisplay();
+                confirmAndDialEmergency("Discagem por Voz", digitsOnly);
+                return;
+            }
+
+            // 2. Search contacts by name
+            List<FoneStore.ContactItem> all = store.loadAllContacts();
+            List<FoneStore.ContactItem> found = new ArrayList<FoneStore.ContactItem>();
+            for (FoneStore.ContactItem c : all) {
+                if (c.name != null && c.name.toLowerCase(new Locale("pt", "BR")).contains(cleaned)) {
+                    found.add(c);
+                }
+            }
+            if (found.size() == 1) {
+                FoneStore.ContactItem c = found.get(0);
+                confirmAndDialEmergency(c.name, c.phone);
+            } else if (found.size() > 1) {
+                final List<FoneStore.ContactItem> picks = found;
+                String[] labels = new String[picks.size()];
+                for (int k = 0; k < picks.size(); k++) {
+                    labels[k] = picks.get(k).name + " — " + picks.get(k).phone;
+                }
+                new AlertDialog.Builder(this)
+                        .setTitle("🎤 Escolha o contato para \"" + spoken + "\"")
+                        .setItems(labels, new DialogInterface.OnClickListener() {
+                            @Override public void onClick(DialogInterface d, int which) {
+                                FoneStore.ContactItem c = picks.get(which);
+                                startOutgoingCall(c.name, c.phone);
+                            }
+                        })
+                        .setNegativeButton("Cancelar", null)
+                        .show();
+            } else {
+                Toast.makeText(this, "Nenhum contato encontrado para: \"" + spoken + "\"", Toast.LENGTH_LONG).show();
+            }
+        }
     }
 
     private void updateDialerDisplay() {

@@ -101,6 +101,24 @@ public class FoneStore {
     private File getCallsFile() { return new File(getDir(), "chamadas.json"); }
     private File getFavNumbersFile() { return new File(getDir(), "favoritos.json"); }
 
+    public String getInsuranceLabel() {
+        return ctx.getSharedPreferences("regiscar_fone_prefs", Context.MODE_PRIVATE)
+                .getString("insurance_label", "Seguro / Guincho");
+    }
+
+    public String getInsurancePhone() {
+        return ctx.getSharedPreferences("regiscar_fone_prefs", Context.MODE_PRIVATE)
+                .getString("insurance_phone", "");
+    }
+
+    public void saveInsuranceContact(String label, String phone) {
+        ctx.getSharedPreferences("regiscar_fone_prefs", Context.MODE_PRIVATE)
+                .edit()
+                .putString("insurance_label", TextUtils.isEmpty(label) ? "Seguro / Guincho" : label.trim())
+                .putString("insurance_phone", phone == null ? "" : phone.trim())
+                .apply();
+    }
+
     // =========================================================================
     // CONTACTS & FAVORITES
     // =========================================================================
