@@ -90,6 +90,8 @@ public class MainActivity extends Activity {
 
     private android.speech.SpeechRecognizer activeSpeechRecognizer;
     private AlertDialog activeVoiceDialog;
+    private android.speech.tts.TextToSpeech voiceTts;
+    private volatile boolean voiceTtsReady = false;
     private boolean autoPbapTriedThisSession = false;
     private volatile boolean isSyncingPbap = false;
 
@@ -136,10 +138,12 @@ public class MainActivity extends Activity {
     private TextView inCallName;
     private TextView inCallNumber;
     private TextView inCallStatus;
+    private TextView inCallChannelBadge;
     private TextView inCallDtmfEntered;
     private TextView btnInCallMute;
     private TextView btnInCallAudio;
     private TextView btnInCallDtmfToggle;
+    private TextView btnInCallOemBt;
     private LinearLayout inCallActiveControls;
     private LinearLayout inCallIncomingControls;
     private LinearLayout inCallDtmfPanel;
@@ -205,6 +209,7 @@ public class MainActivity extends Activity {
         store = new FoneStore(this);
         btHelper = new BluetoothPhoneHelper(this);
         updateManager = new UpdateManager(this);
+        initVoiceTts();
 
         buildRootLayout();
         requestNeededPermissions();
@@ -252,6 +257,13 @@ public class MainActivity extends Activity {
         super.onDestroy();
         uiHandler.removeCallbacks(callTimerTick);
         destroyActiveSpeechRecognizer();
+        try {
+            if (voiceTts != null) {
+                voiceTts.stop();
+                voiceTts.shutdown();
+                voiceTts = null;
+            }
+        } catch (Throwable ignored) {}
         try { unregisterReceiver(btReceiver); } catch (Exception ignored) {}
         if (btHelper != null) btHelper.release();
     }
@@ -1390,6 +1402,313 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void initVoiceTts() {
+        try {
+            voiceTts = new android.speech.tts.TextToSpeech(getApplicationContext(), new android.speech.tts.TextToSpeech.OnInitListener() {
+                @Override public void onInit(int status) {
+                    if (status == android.speech.tts.TextToSpeech.SUCCESS && voiceTts != null) {
+                        try {
+                            voiceTts.setLanguage(new Locale("pt", "BR"));
+                            voiceTts.setSpeechRate(1.02f);
+                            voiceTtsReady = true;
+                        } catch (Throwable ignored) {}
+                    }
+                }
+            });
+        } catch (Throwable ignored) {}
+    }
+
+    private void speakTts(final String phrase, final Runnable onDone) {
+        if (voiceTts != null && voiceTtsReady && !TextUtils.isEmpty(phrase)) {
+            final String uid = "rf_" + System.currentTimeMillis();
+            final boolean[] fired = new boolean[]{false};
+            final Runnable safeDone = new Runnable() {
+                @Override public void run() {
+                    if (!fired[0]) {
+                        fired[0] = true;
+                        if (onDone != null) uiHandler.post(onDone);
+                    }
+                }
+            };
+            try {
+                voiceTts.setOnUtteranceProgressListener(new android.speech.tts.UtteranceProgressListener() {
+                    @Override public void onStart(String utteranceId) {}
+                    @Override public void onDone(String utteranceId) {
+                        if (uid.equals(utteranceId)) safeDone.run();
+                    }
+                    @Override public void onError(String utteranceId) {
+                        if (uid.equals(utteranceId)) safeDone.run();
+                    }
+                });
+                Bundle params = new Bundle();
+                params.putInt(android.speech.tts.TextToSpeech.Engine.KEY_PARAM_STREAM, android.media.AudioManager.STREAM_MUSIC);
+                voiceTts.speak(phrase, android.speech.tts.TextToSpeech.QUEUE_FLUSH, params, uid);
+                // Safety fallback timer in case TTS engine never fires onDone
+                uiHandler.postDelayed(safeDone, Math.max(2400L, phrase.length() * 85L));
+                return;
+            } catch (Throwable ignored) {}
+        }
+        if (onDone != null) uiHandler.postDelayed(onDone, 350L);
+    }
+
+    private static String formatPhoneForTts(String phone) {
+        if (TextUtils.isEmpty(phone)) return "";
+        String d = phone.replaceAll("[^0-9]", "");
+        if (d.length() <= 4) {
+            // Read short codes like 153 / 190 clearly digit-by-digit ("1 5 3")
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < d.length(); i++) {
+                if (i > 0) sb.append(" ");
+                sb.append(d.charAt(i));
+            }
+            return sb.toString();
+        }
+        return FoneStore.formatPhoneBr(d);
+    }
+
+    private void confirmAndDialHandsFree(final String displayName, final String phone) {
+        destroyActiveSpeechRecognizer();
+
+        final boolean isNamedContact = !TextUtils.isEmpty(displayName)
+                && !"Discagem por Voz".equals(displayName)
+                && !displayName.replaceAll("[^0-9]", "").equals(phone.replaceAll("[^0-9]", ""));
+        final String targetLabel = isNamedContact ? displayName : FoneStore.formatPhoneBr(phone);
+        final String spokenTarget = isNamedContact ? displayName : formatPhoneForTts(phone);
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER_HORIZONTAL);
+        box.setPadding(dp(22), dp(18), dp(22), dp(18));
+        box.setBackgroundColor(BG_CARD);
+
+        TextView tvTitle = new TextView(this);
+        tvTitle.setText("🎤 Confirmar Ligação por Voz");
+        tvTitle.setTextColor(ACCENT);
+        tvTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        tvTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        box.addView(tvTitle);
+
+        TextView tvTarget = new TextView(this);
+        tvTarget.setText(isNamedContact ? (displayName + "\n" + FoneStore.formatPhoneBr(phone)) : FoneStore.formatPhoneBr(phone));
+        tvTarget.setTextColor(TEXT_PRI);
+        tvTarget.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
+        tvTarget.setTypeface(Typeface.DEFAULT_BOLD);
+        tvTarget.setGravity(Gravity.CENTER);
+        tvTarget.setPadding(0, dp(10), 0, dp(8));
+        box.addView(tvTarget);
+
+        final TextView tvVoiceHint = new TextView(this);
+        tvVoiceHint.setText("🔊 Perguntando: \"Deseja ligar para " + targetLabel + "?\"");
+        tvVoiceHint.setTextColor(AMBER);
+        tvVoiceHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        tvVoiceHint.setTypeface(Typeface.DEFAULT_BOLD);
+        tvVoiceHint.setGravity(Gravity.CENTER);
+        tvVoiceHint.setPadding(0, dp(4), 0, dp(10));
+        box.addView(tvVoiceHint);
+
+        final android.widget.ProgressBar pbRms = new android.widget.ProgressBar(
+                this, null, android.R.attr.progressBarStyleHorizontal);
+        pbRms.setMax(100);
+        pbRms.setProgress(10);
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(14));
+        rlp.bottomMargin = dp(16);
+        pbRms.setLayoutParams(rlp);
+        box.addView(pbRms);
+
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        btnRow.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(56)));
+
+        TextView btnCancel = makePillButton("✕ Cancelar (NÃO)", BG_ELEV, TEXT_PRI, BORDER, 14);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        clp.rightMargin = dp(8);
+        btnCancel.setLayoutParams(clp);
+        btnRow.addView(btnCancel);
+
+        final TextView btnRetry = makePillButton("🎤 Ouvir", Color.parseColor("#12263A"), ACCENT, ACCENT, 14);
+        LinearLayout.LayoutParams rtp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.8f);
+        rtp.rightMargin = dp(8);
+        btnRetry.setLayoutParams(rtp);
+        btnRetry.setVisibility(View.GONE);
+        btnRow.addView(btnRetry);
+
+        TextView btnDial = new TextView(this);
+        btnDial.setText("📞 LIGAR (SIM)");
+        btnDial.setTextColor(GREEN_DARK);
+        btnDial.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        btnDial.setTypeface(Typeface.DEFAULT_BOLD);
+        btnDial.setGravity(Gravity.CENTER);
+        btnDial.setBackground(roundRect(GREEN, GREEN, dp(12), 0));
+        btnDial.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.15f));
+        btnRow.addView(btnDial);
+        box.addView(btnRow);
+
+        final boolean[] resolved = new boolean[]{false};
+
+        activeVoiceDialog = new AlertDialog.Builder(this)
+                .setView(box)
+                .setCancelable(true)
+                .setOnCancelListener(new DialogInterface.OnCancelListener() {
+                    @Override public void onCancel(DialogInterface d) {
+                        resolved[0] = true;
+                        destroyActiveSpeechRecognizer();
+                    }
+                })
+                .create();
+        activeVoiceDialog.show();
+
+        btnCancel.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                resolved[0] = true;
+                try { if (voiceTts != null) voiceTts.stop(); } catch (Throwable ignored) {}
+                destroyActiveSpeechRecognizer();
+            }
+        });
+        btnDial.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                resolved[0] = true;
+                try { if (voiceTts != null) voiceTts.stop(); } catch (Throwable ignored) {}
+                destroyActiveSpeechRecognizer();
+                startOutgoingCall(isNamedContact ? displayName : "", phone);
+            }
+        });
+
+        final Runnable startYesNoListener = new Runnable() {
+            @Override public void run() {
+                if (resolved[0] || activeVoiceDialog == null || !activeVoiceDialog.isShowing()) return;
+                btnRetry.setVisibility(View.GONE);
+                tvVoiceHint.setText("🎤 Diga \"SIM\" para ligar ou \"NÃO\" para cancelar");
+                tvVoiceHint.setTextColor(GREEN);
+
+                android.content.ComponentName svcComp = findInstalledRecognitionService();
+                try {
+                    if (activeSpeechRecognizer != null) {
+                        activeSpeechRecognizer.cancel();
+                        activeSpeechRecognizer.destroy();
+                        activeSpeechRecognizer = null;
+                    }
+                    activeSpeechRecognizer = (svcComp != null)
+                            ? android.speech.SpeechRecognizer.createSpeechRecognizer(MainActivity.this, svcComp)
+                            : android.speech.SpeechRecognizer.createSpeechRecognizer(MainActivity.this);
+                } catch (Throwable t) {
+                    tvVoiceHint.setText("Toque em LIGAR (SIM) ou Cancelar abaixo");
+                    tvVoiceHint.setTextColor(AMBER);
+                    return;
+                }
+
+                Intent recIntent = new Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+                recIntent.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                        android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+                recIntent.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, "pt-BR");
+                recIntent.putExtra(android.speech.RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
+                recIntent.putExtra(android.speech.RecognizerIntent.EXTRA_MAX_RESULTS, 5);
+                recIntent.putExtra(android.speech.RecognizerIntent.EXTRA_CALLING_PACKAGE, getPackageName());
+
+                activeSpeechRecognizer.setRecognitionListener(new android.speech.RecognitionListener() {
+                    @Override public void onReadyForSpeech(Bundle params) {
+                        tvVoiceHint.setText("🎤 Pode responder: \"SIM\" ou \"NÃO\"...");
+                        tvVoiceHint.setTextColor(GREEN);
+                    }
+                    @Override public void onBeginningOfSpeech() {}
+                    @Override public void onRmsChanged(float rmsdB) {
+                        int pct = Math.max(5, Math.min(100, Math.round((rmsdB + 2f) * 8.5f)));
+                        pbRms.setProgress(pct);
+                    }
+                    @Override public void onBufferReceived(byte[] buffer) {}
+                    @Override public void onEndOfSpeech() {
+                        tvVoiceHint.setText("⏳ Conferindo resposta...");
+                        tvVoiceHint.setTextColor(AMBER);
+                    }
+                    @Override public void onError(int error) {
+                        if (resolved[0]) return;
+                        pbRms.setProgress(0);
+                        tvVoiceHint.setText("⚠ Não ouvi sua resposta. Toque em 'Ouvir' ou 'LIGAR'.");
+                        tvVoiceHint.setTextColor(AMBER);
+                        btnRetry.setVisibility(View.VISIBLE);
+                    }
+                    @Override public void onPartialResults(Bundle partialResults) {
+                        ArrayList<String> parts = partialResults != null
+                                ? partialResults.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION) : null;
+                        if (parts != null && !parts.isEmpty() && !TextUtils.isEmpty(parts.get(0))) {
+                            String p = parts.get(0).toLowerCase(new Locale("pt", "BR"));
+                            tvVoiceHint.setText("🎤 Ouvi: \"" + parts.get(0) + "\"");
+                            if (isAffirmativeVoice(p) && !resolved[0]) {
+                                resolved[0] = true;
+                                destroyActiveSpeechRecognizer();
+                                speakTts("Ligando.", null);
+                                startOutgoingCall(isNamedContact ? displayName : "", phone);
+                            } else if (isNegativeVoice(p) && !resolved[0]) {
+                                resolved[0] = true;
+                                destroyActiveSpeechRecognizer();
+                                speakTts("Ligação cancelada.", null);
+                            }
+                        }
+                    }
+                    @Override public void onResults(Bundle results) {
+                        if (resolved[0]) return;
+                        ArrayList<String> matches = results != null
+                                ? results.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION) : null;
+                        if (matches != null) {
+                            for (String m : matches) {
+                                if (m == null) continue;
+                                String low = m.toLowerCase(new Locale("pt", "BR"));
+                                if (isAffirmativeVoice(low)) {
+                                    resolved[0] = true;
+                                    destroyActiveSpeechRecognizer();
+                                    speakTts("Ligando.", null);
+                                    startOutgoingCall(isNamedContact ? displayName : "", phone);
+                                    return;
+                                }
+                                if (isNegativeVoice(low)) {
+                                    resolved[0] = true;
+                                    destroyActiveSpeechRecognizer();
+                                    speakTts("Ligação cancelada.", null);
+                                    return;
+                                }
+                            }
+                        }
+                        pbRms.setProgress(0);
+                        tvVoiceHint.setText("⚠ Diga \"SIM\" para ligar ou \"NÃO\" para cancelar.");
+                        tvVoiceHint.setTextColor(AMBER);
+                        btnRetry.setVisibility(View.VISIBLE);
+                    }
+                    @Override public void onEvent(int eventType, Bundle params) {}
+                });
+
+                try {
+                    activeSpeechRecognizer.startListening(recIntent);
+                } catch (Throwable e) {
+                    btnRetry.setVisibility(View.VISIBLE);
+                }
+            }
+        };
+
+        btnRetry.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { startYesNoListener.run(); }
+        });
+
+        // Ask out loud via TTS, then automatically open mic for YES/NO hands-free confirmation!
+        speakTts("Deseja ligar para " + spokenTarget + "?", startYesNoListener);
+    }
+
+    private static boolean isAffirmativeVoice(String text) {
+        if (TextUtils.isEmpty(text)) return false;
+        String t = " " + text.replaceAll("[^a-zà-ú0-9 ]", " ") + " ";
+        return t.contains(" sim ") || t.contains(" ligar ") || t.contains(" liga ")
+                || t.contains(" pode ") || t.contains(" confirma") || t.contains(" ok ")
+                || t.contains(" claro ") || t.contains(" isso ") || t.contains(" vai ")
+                || t.contains(" chama") || t.contains(" disca") || t.contains(" positivo ")
+                || t.contains(" bora ") || t.contains(" yes ");
+    }
+
+    private static boolean isNegativeVoice(String text) {
+        if (TextUtils.isEmpty(text)) return false;
+        String t = " " + text.replaceAll("[^a-zà-ú0-9 ]", " ") + " ";
+        return t.contains(" não ") || t.contains(" nao ") || t.contains(" cancela")
+                || t.contains(" para ") || t.contains(" parar ") || t.contains(" errado ")
+                || t.contains(" negativo ") || t.contains(" desliga") || t.contains(" no ");
+    }
+
     private void handleSpokenVoiceQuery(String rawSpoken) {
         if (TextUtils.isEmpty(rawSpoken)) return;
         String spoken = rawSpoken.trim();
@@ -1408,7 +1727,7 @@ public class MainActivity extends Activity {
             dialedBuffer.setLength(0);
             dialedBuffer.append(digitsOnly);
             updateDialerDisplay();
-            confirmAndDialEmergency("Discagem por Voz", digitsOnly);
+            confirmAndDialHandsFree("Discagem por Voz", digitsOnly);
             return;
         }
 
@@ -1422,7 +1741,7 @@ public class MainActivity extends Activity {
         }
         if (found.size() == 1) {
             FoneStore.ContactItem c = found.get(0);
-            confirmAndDialEmergency(c.name, c.phone);
+            confirmAndDialHandsFree(c.name, c.phone);
         } else if (found.size() > 1) {
             final List<FoneStore.ContactItem> picks = found;
             String[] labels = new String[picks.size()];
@@ -1440,6 +1759,7 @@ public class MainActivity extends Activity {
                     .setNegativeButton("Cancelar", null)
                     .show();
         } else {
+            speakTts("Nenhum contato encontrado com o nome " + cleaned + ".", null);
             Toast.makeText(this, "Entendi \"" + spoken + "\", mas nenhum contato com esse nome está salvo na agenda.", Toast.LENGTH_LONG).show();
         }
     }
@@ -2357,8 +2677,15 @@ public class MainActivity extends Activity {
         inCallStatus.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
         inCallStatus.setTypeface(Typeface.DEFAULT_BOLD);
         inCallStatus.setGravity(Gravity.CENTER);
-        inCallStatus.setPadding(0, dp(10), 0, dp(22));
+        inCallStatus.setPadding(0, dp(10), 0, dp(4));
         callCard.addView(inCallStatus);
+
+        inCallChannelBadge = new TextView(this);
+        inCallChannelBadge.setTextColor(TEXT_SEC);
+        inCallChannelBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        inCallChannelBadge.setGravity(Gravity.CENTER);
+        inCallChannelBadge.setPadding(0, 0, 0, dp(16));
+        callCard.addView(inCallChannelBadge);
 
         // Active Call Controls
         inCallActiveControls = new LinearLayout(this);
@@ -2397,8 +2724,10 @@ public class MainActivity extends Activity {
         });
         optRow.addView(btnInCallDtmfToggle);
 
-        btnInCallAudio = makePillButton("Áudio: Carro", Color.parseColor("#0F2F24"), GREEN, GREEN, 14);
-        btnInCallAudio.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        btnInCallAudio = makePillButton("Áudio: Carro", Color.parseColor("#0F2F24"), GREEN, GREEN, 13);
+        LinearLayout.LayoutParams ap2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        ap2.rightMargin = dp(8);
+        btnInCallAudio.setLayoutParams(ap2);
         btnInCallAudio.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 inCallCarAudio = !inCallCarAudio;
@@ -2407,6 +2736,20 @@ public class MainActivity extends Activity {
             }
         });
         optRow.addView(btnInCallAudio);
+
+        btnInCallOemBt = makePillButton("📲 BT Central", Color.parseColor("#2A2210"), AMBER, AMBER, 13);
+        btnInCallOemBt.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        btnInCallOemBt.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                String clean = FoneStore.normalizeDigits(currentCallPhone);
+                if (!btHelper.launchOemBluetoothOrSystemDialer(clean)) {
+                    Toast.makeText(MainActivity.this,
+                            "Nenhum app BT proprietário encontrado nesta central. Verifique a conexão HFP nas Configurações Bluetooth.",
+                            Toast.LENGTH_LONG).show();
+                }
+            }
+        });
+        optRow.addView(btnInCallOemBt);
 
         inCallActiveControls.addView(optRow);
 
@@ -2568,12 +2911,26 @@ public class MainActivity extends Activity {
         callStartEpochMs = System.currentTimeMillis();
 
         btHelper.setCarAudioRoute(true);
-        btHelper.dialNumber(clean);
-
         bindInCallOverlay();
+        if (inCallChannelBadge != null) {
+            inCallChannelBadge.setText("Conectando canal Bluetooth Hands-Free (HFP)...");
+            inCallChannelBadge.setTextColor(ACCENT);
+        }
         inCallOverlay.setVisibility(View.VISIBLE);
         uiHandler.removeCallbacks(callTimerTick);
         uiHandler.post(callTimerTick);
+
+        btHelper.dialNumber(clean, new BluetoothPhoneHelper.DialCallback() {
+            @Override public void onDialResult(final BluetoothPhoneHelper.DialResult result) {
+                uiHandler.post(new Runnable() {
+                    @Override public void run() {
+                        if (!inCallActive || inCallChannelBadge == null || result == null) return;
+                        inCallChannelBadge.setText(result.channelLabel);
+                        inCallChannelBadge.setTextColor(result.realChannelConfirmed ? GREEN : AMBER);
+                    }
+                });
+            }
+        });
     }
 
     private void showIncomingCallOverlay(String phone) {
