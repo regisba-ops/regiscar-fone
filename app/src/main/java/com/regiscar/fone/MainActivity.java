@@ -92,6 +92,8 @@ public class MainActivity extends Activity {
     private AlertDialog activeVoiceDialog;
     private android.speech.tts.TextToSpeech voiceTts;
     private volatile boolean voiceTtsReady = false;
+    private boolean voiceAudioSuspended = false;
+    private boolean voiceStreamMuted = false;
     private boolean autoPbapTriedThisSession = false;
     private volatile boolean isSyncingPbap = false;
 
@@ -331,7 +333,18 @@ public class MainActivity extends Activity {
 
     private void handleDialIntent(Intent intent) {
         if (intent == null) return;
-        Uri data = intent.getData();
+        // Handle voice auto-dial launched from REGISCAR Launcher Voice Command
+        if (intent != null) {
+            String autoQuery = intent.getStringExtra("extra_voice_auto_dial");
+            if (!TextUtils.isEmpty(autoQuery)) {
+                final String q = autoQuery.trim();
+                uiHandler.postDelayed(new Runnable() {
+                    @Override public void run() { executeVoiceAutoDialFromLauncher(q); }
+                }, 350);
+                return;
+            }
+        }
+        Uri data = intent != null ? intent.getData() : null;
         if (data != null && "tel".equalsIgnoreCase(data.getScheme())) {
             String raw = data.getSchemeSpecificPart();
             if (!TextUtils.isEmpty(raw)) {
@@ -490,10 +503,10 @@ public class MainActivity extends Activity {
         });
         bar.addView(btnMoreTop);
 
-        // Home button
-        TextView btnHome = makePillButton("Home", Color.parseColor("#1D334A"), TEXT_PRI, BORDER, 15);
+        // Standardized Home button with crisp vector house icon
+        TextView btnHome = new TextView(this);
+        HomeButtonHelper.styleHomeButton(this, btnHome, "Home");
         btnHome.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(50)));
-        btnHome.setPadding(dp(16), 0, dp(16), 0);
         btnHome.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { goHome(); }
         });
@@ -1134,7 +1147,93 @@ public class MainActivity extends Activity {
                 || isVoiceActivityAvailable();
     }
 
+    private void suspendAllMediaAudioForVoice(boolean muteMusicStream) {
+        try {
+            android.media.AudioManager am = (android.media.AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            if (am != null) {
+                if (!voiceAudioSuspended) {
+                    am.requestAudioFocus(null, android.media.AudioManager.STREAM_MUSIC,
+                            android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE);
+                    // Pause Spotify / YouTube Music / MP3 / Radio FM
+                    Intent nwdMute = new Intent("com.nwd.action.ACTION_SET_MUTE");
+                    nwdMute.putExtra("extra_mute", true);
+                    sendBroadcast(nwdMute);
+                    Intent radMute = new Intent("com.regiscar.radio.ACTION_SET_MUTE");
+                    radMute.putExtra("extra_mute", true);
+                    sendBroadcast(radMute);
+                    voiceAudioSuspended = true;
+                }
+                if (muteMusicStream && !voiceStreamMuted) {
+                    if (Build.VERSION.SDK_INT >= 23) {
+                        am.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_MUTE, 0);
+                    } else {
+                        am.setStreamMute(android.media.AudioManager.STREAM_MUSIC, true);
+                    }
+                    voiceStreamMuted = true;
+                } else if (!muteMusicStream && voiceStreamMuted) {
+                    if (Build.VERSION.SDK_INT >= 23) {
+                        am.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_UNMUTE, 0);
+                    } else {
+                        am.setStreamMute(android.media.AudioManager.STREAM_MUSIC, false);
+                    }
+                    voiceStreamMuted = false;
+                }
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private void restoreAllMediaAudioAfterVoice(boolean keepRadioMuted) {
+        try {
+            android.media.AudioManager am = (android.media.AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            if (am != null) {
+                if (voiceStreamMuted) {
+                    if (Build.VERSION.SDK_INT >= 23) {
+                        am.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_UNMUTE, 0);
+                    } else {
+                        am.setStreamMute(android.media.AudioManager.STREAM_MUSIC, false);
+                    }
+                    voiceStreamMuted = false;
+                }
+                if (voiceAudioSuspended) {
+                    am.abandonAudioFocus(null);
+                    if (!keepRadioMuted) {
+                        Intent nwdUnmute = new Intent("com.nwd.action.ACTION_SET_MUTE");
+                        nwdUnmute.putExtra("extra_mute", false);
+                        sendBroadcast(nwdUnmute);
+                        Intent radUnmute = new Intent("com.regiscar.radio.ACTION_SET_MUTE");
+                        radUnmute.putExtra("extra_mute", false);
+                        sendBroadcast(radUnmute);
+                    }
+                    voiceAudioSuspended = false;
+                }
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private void executeVoiceAutoDialFromLauncher(String query) {
+        String digits = query.replaceAll("[^0-9]", "");
+        if (digits.length() >= 3 && digits.length() >= query.replace(" ", "").length() - 2) {
+            dialedBuffer.setLength(0);
+            dialedBuffer.append(digits);
+            updateDialerDisplay();
+            startOutgoingCall("", digits);
+            return;
+        }
+        String low = query.toLowerCase(new Locale("pt", "BR"));
+        for (FoneStore.ContactItem c : store.loadAllContacts()) {
+            if (c.name != null && c.name.toLowerCase(new Locale("pt", "BR")).contains(low)) {
+                startOutgoingCall(c.name, c.phone);
+                return;
+            }
+        }
+        Toast.makeText(this, "Contato \"" + query + "\" não encontrado na agenda.", Toast.LENGTH_LONG).show();
+    }
+
     private void destroyActiveSpeechRecognizer() {
+        destroyActiveSpeechRecognizer(true);
+    }
+
+    private void destroyActiveSpeechRecognizer(boolean restoreAudio) {
         try {
             if (activeSpeechRecognizer != null) {
                 activeSpeechRecognizer.cancel();
@@ -1148,6 +1247,9 @@ public class MainActivity extends Activity {
             }
             activeVoiceDialog = null;
         } catch (Throwable ignored) {}
+        if (restoreAudio) {
+            restoreAllMediaAudioAfterVoice(inCallActive);
+        }
     }
 
     private void startVoiceDial() {
@@ -1184,7 +1286,9 @@ public class MainActivity extends Activity {
     }
 
     private void startBuiltInSpeechRecognizerDialog(final android.content.ComponentName svcComp) {
-        destroyActiveSpeechRecognizer();
+        destroyActiveSpeechRecognizer(false);
+        // Interrupt ALL head-unit audio (Radio FM, Spotify, YT Music, MP3) before listening!
+        suspendAllMediaAudioForVoice(true);
 
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -1318,10 +1422,11 @@ public class MainActivity extends Activity {
             @Override public void onResults(Bundle results) {
                 ArrayList<String> matches = results != null
                         ? results.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION) : null;
-                destroyActiveSpeechRecognizer();
+                destroyActiveSpeechRecognizer(false);
                 if (matches != null && !matches.isEmpty()) {
                     handleSpokenVoiceQuery(matches.get(0));
                 } else {
+                    restoreAllMediaAudioAfterVoice(false);
                     Toast.makeText(MainActivity.this, "Nenhuma palavra reconhecida.", Toast.LENGTH_SHORT).show();
                 }
             }
@@ -1419,6 +1524,8 @@ public class MainActivity extends Activity {
     }
 
     private void speakTts(final String phrase, final Runnable onDone) {
+        // Unmute STREAM_MUSIC briefly so the user hears the TTS prompt clearly (while Radio/Spotify remain paused!)
+        suspendAllMediaAudioForVoice(false);
         if (voiceTts != null && voiceTtsReady && !TextUtils.isEmpty(phrase)) {
             final String uid = "rf_" + System.currentTimeMillis();
             final boolean[] fired = new boolean[]{false};
@@ -1467,7 +1574,7 @@ public class MainActivity extends Activity {
     }
 
     private void confirmAndDialHandsFree(final String displayName, final String phone) {
-        destroyActiveSpeechRecognizer();
+        destroyActiveSpeechRecognizer(false);
 
         final boolean isNamedContact = !TextUtils.isEmpty(displayName)
                 && !"Discagem por Voz".equals(displayName)
@@ -1576,6 +1683,7 @@ public class MainActivity extends Activity {
         final Runnable startYesNoListener = new Runnable() {
             @Override public void run() {
                 if (resolved[0] || activeVoiceDialog == null || !activeVoiceDialog.isShowing()) return;
+                suspendAllMediaAudioForVoice(true);
                 btnRetry.setVisibility(View.GONE);
                 tvVoiceHint.setText("🎤 Diga \"SIM\" para ligar ou \"NÃO\" para cancelar");
                 tvVoiceHint.setTextColor(GREEN);
@@ -1759,7 +1867,9 @@ public class MainActivity extends Activity {
                     .setNegativeButton("Cancelar", null)
                     .show();
         } else {
-            speakTts("Nenhum contato encontrado com o nome " + cleaned + ".", null);
+            speakTts("Nenhum contato encontrado com o nome " + cleaned + ".", new Runnable() {
+                @Override public void run() { restoreAllMediaAudioAfterVoice(false); }
+            });
             Toast.makeText(this, "Entendi \"" + spoken + "\", mas nenhum contato com esse nome está salvo na agenda.", Toast.LENGTH_LONG).show();
         }
     }
