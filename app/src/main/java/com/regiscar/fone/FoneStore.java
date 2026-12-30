@@ -225,6 +225,51 @@ public class FoneStore {
         setFavoriteDigit(key, favorite);
     }
 
+    public void saveOrUpdateBtContact(String name, String phone) {
+        String key = normalizeDigits(phone);
+        if (key.length() < 3) return;
+        Set<String> favs = loadFavoriteDigits();
+        List<ContactItem> local = loadLocalContacts();
+        boolean updated = false;
+        for (ContactItem c : local) {
+            if (normalizeDigits(c.phone).equals(key)) {
+                if (!TextUtils.isEmpty(name)) c.name = name.trim();
+                c.phone = formatPhoneBr(phone);
+                updated = true;
+                break;
+            }
+        }
+        if (!updated) {
+            local.add(new ContactItem("bt:" + key, name.trim(), formatPhoneBr(phone), favs.contains(key), "bt_sync"));
+        }
+        writeLocalContacts(local);
+    }
+
+    public void recordSyncedCallIfNew(String name, String phone, int type, long timestampMs, int durationSec) {
+        String key = normalizeDigits(phone);
+        if (key.length() < 3) return;
+        List<CallItem> list = loadLocalCalls();
+        long bucket = timestampMs / 60000L;
+        for (CallItem ex : list) {
+            if (normalizeDigits(ex.phone).equals(key) && Math.abs((ex.timestampMs / 60000L) - bucket) <= 1) {
+                if (TextUtils.isEmpty(ex.name) && !TextUtils.isEmpty(name)) {
+                    ex.name = name.trim();
+                    writeLocalCalls(list);
+                }
+                return;
+            }
+        }
+        if (TextUtils.isEmpty(name)) {
+            ContactItem c = findContactByPhone(phone);
+            if (c != null) name = c.name;
+        }
+        list.add(0, new CallItem(timestampMs > 0 ? timestampMs : System.currentTimeMillis(),
+                name == null ? "" : name.trim(), formatPhoneBr(phone), type,
+                timestampMs > 0 ? timestampMs : System.currentTimeMillis(), durationSec));
+        while (list.size() > 250) list.remove(list.size() - 1);
+        writeLocalCalls(list);
+    }
+
     public boolean toggleFavorite(ContactItem contact) {
         if (contact == null) return false;
         boolean next = !contact.favorite;
@@ -256,30 +301,84 @@ public class FoneStore {
     }
 
     public int importVcfIfPresent() {
-        File vcf = new File(getDir(), "contatos.vcf");
-        if (!vcf.exists()) return 0;
-        int imported = 0;
-        try {
-            BufferedReader br = new BufferedReader(new InputStreamReader(new FileInputStream(vcf), StandardCharsets.UTF_8));
-            String line, curName = "", curTel = "";
-            while ((line = br.readLine()) != null) {
-                String up = line.toUpperCase(Locale.US);
-                if (up.startsWith("BEGIN:VCARD")) { curName = ""; curTel = ""; }
-                else if (up.startsWith("FN:") || up.startsWith("FN;")) {
-                    int idx = line.indexOf(':');
-                    if (idx > 0) curName = line.substring(idx + 1).trim();
-                } else if (up.startsWith("TEL")) {
-                    int idx = line.indexOf(':');
-                    if (idx > 0 && curTel.isEmpty()) curTel = line.substring(idx + 1).trim();
-                } else if (up.startsWith("END:VCARD")) {
-                    if (!curTel.isEmpty()) {
-                        saveOrUpdateContact(curName.isEmpty() ? formatPhoneBr(curTel) : curName, curTel, false);
-                        imported++;
-                    }
+        List<File> vcfFiles = new ArrayList<File>();
+        File ext = Environment.getExternalStorageDirectory();
+        File[] dirs = new File[]{
+                getDir(),
+                new File(ext, "RegisCar"),
+                new File(ext, "Download"),
+                new File(ext, "Downloads")
+        };
+        for (File d : dirs) {
+            if (d == null || !d.exists() || !d.isDirectory()) continue;
+            File[] files = d.listFiles();
+            if (files == null) continue;
+            for (File f : files) {
+                if (f != null && f.isFile() && f.length() > 20
+                        && f.getName().toLowerCase(Locale.US).endsWith(".vcf")) {
+                    vcfFiles.add(f);
                 }
             }
-            br.close();
-        } catch (Exception ignored) {}
+        }
+        int totalImported = 0;
+        for (File vcf : vcfFiles) {
+            try {
+                FileInputStream fis = new FileInputStream(vcf);
+                byte[] buf = new byte[(int) Math.min(vcf.length(), 6 * 1024 * 1024)];
+                int n = fis.read(buf);
+                fis.close();
+                if (n > 0) {
+                    String raw = new String(buf, 0, n, StandardCharsets.UTF_8);
+                    totalImported += PbapSyncClient.importVcardContacts(raw, this);
+                }
+            } catch (Exception ignored) {}
+        }
+        return totalImported;
+    }
+
+    /**
+     * Probes OEM K4811 / NWD / GOC / SYU Bluetooth ContentProviders on Chinese Android 10 head units
+     * (many head units store synced iPhone PBAP contacts in their own provider instead of ContactsContract!).
+     */
+    public int importFromOemBluetoothProviders() {
+        int imported = 0;
+        String[] uris = new String[]{
+                "content://com.nwd.bt.provider/phonebook",
+                "content://com.nwd.bt.provider/contacts",
+                "content://com.nwd.bluetooth.provider/phonebook",
+                "content://com.nwd.bluetooth.provider/contacts",
+                "content://com.goodocom.gocsdk.provider/phonebook",
+                "content://com.syu.bt.provider/phonebook",
+                "content://com.tw.bt.provider/phonebook"
+        };
+        for (String u : uris) {
+            Cursor cur = null;
+            try {
+                cur = ctx.getContentResolver().query(android.net.Uri.parse(u), null, null, null, null);
+                if (cur != null) {
+                    String[] cols = cur.getColumnNames();
+                    int nameIdx = -1, phoneIdx = -1;
+                    for (int i = 0; i < cols.length; i++) {
+                        String c = cols[i].toLowerCase(Locale.US);
+                        if (nameIdx < 0 && (c.contains("name") || c.contains("display"))) nameIdx = i;
+                        if (phoneIdx < 0 && (c.contains("num") || c.contains("phone") || c.contains("tel"))) phoneIdx = i;
+                    }
+                    if (phoneIdx >= 0) {
+                        while (cur.moveToNext()) {
+                            String num = cur.getString(phoneIdx);
+                            String nm = nameIdx >= 0 ? cur.getString(nameIdx) : "";
+                            if (normalizeDigits(num).length() >= 3) {
+                                saveOrUpdateBtContact(TextUtils.isEmpty(nm) ? formatPhoneBr(num) : nm, num);
+                                imported++;
+                            }
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {
+            } finally {
+                if (cur != null) try { cur.close(); } catch (Throwable ignored) {}
+            }
+        }
         return imported;
     }
 

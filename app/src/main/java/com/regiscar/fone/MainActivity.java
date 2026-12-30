@@ -86,6 +86,12 @@ public class MainActivity extends Activity {
 
     private static final int REQ_PERMS = 501;
     private static final int REQ_VOICE_DIAL = 502;
+    private static final int REQ_MIC_FOR_VOICE = 503;
+
+    private android.speech.SpeechRecognizer activeSpeechRecognizer;
+    private AlertDialog activeVoiceDialog;
+    private boolean autoPbapTriedThisSession = false;
+    private volatile boolean isSyncingPbap = false;
 
     private FoneStore store;
     private BluetoothPhoneHelper btHelper;
@@ -229,12 +235,23 @@ public class MainActivity extends Activity {
         updateBtStatusViews();
         updateMissedTabBadge();
         refreshActiveTab();
+        maybeAutoSyncPbapOnStartup();
+    }
+
+    private void maybeAutoSyncPbapOnStartup() {
+        if (autoPbapTriedThisSession || isSyncingPbap) return;
+        BluetoothPhoneHelper.BtDeviceInfo conn = btHelper.getConnectedPhone();
+        if (conn != null && store.loadAllContacts().isEmpty()) {
+            autoPbapTriedThisSession = true;
+            triggerPhonebookSyncAndRefresh(true);
+        }
     }
 
     @Override
     protected void onDestroy() {
         super.onDestroy();
         uiHandler.removeCallbacks(callTimerTick);
+        destroyActiveSpeechRecognizer();
         try { unregisterReceiver(btReceiver); } catch (Exception ignored) {}
         if (btHelper != null) btHelper.release();
     }
@@ -267,6 +284,7 @@ public class MainActivity extends Activity {
     private void requestNeededPermissions() {
         if (Build.VERSION.SDK_INT < 23) return;
         String[] wanted = new String[]{
+                Manifest.permission.RECORD_AUDIO,
                 Manifest.permission.READ_CONTACTS,
                 Manifest.permission.READ_CALL_LOG,
                 Manifest.permission.CALL_PHONE,
@@ -290,6 +308,12 @@ public class MainActivity extends Activity {
         if (requestCode == REQ_PERMS) {
             updateMissedTabBadge();
             refreshActiveTab();
+        } else if (requestCode == REQ_MIC_FOR_VOICE) {
+            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                startVoiceDial();
+            } else {
+                Toast.makeText(this, "Permita o acesso ao Microfone para usar a discagem por voz!", Toast.LENGTH_LONG).show();
+            }
         }
     }
 
@@ -1061,7 +1085,29 @@ public class MainActivity extends Activity {
                 .show();
     }
 
-    private boolean isVoiceRecognitionAvailable() {
+    private android.content.ComponentName findInstalledRecognitionService() {
+        try {
+            Intent svcIntent = new Intent(android.speech.RecognitionService.SERVICE_INTERFACE);
+            List<android.content.pm.ResolveInfo> services = getPackageManager().queryIntentServices(svcIntent, 0);
+            if (services != null && !services.isEmpty()) {
+                // Prefer Google TTS / Speech Services (com.google.android.tts) or Google App
+                android.content.ComponentName fallback = null;
+                for (android.content.pm.ResolveInfo ri : services) {
+                    if (ri.serviceInfo == null) continue;
+                    String pkg = ri.serviceInfo.packageName;
+                    android.content.ComponentName cn = new android.content.ComponentName(pkg, ri.serviceInfo.name);
+                    if ("com.google.android.tts".equals(pkg) || "com.google.android.as".equals(pkg)) {
+                        return cn;
+                    }
+                    if (fallback == null) fallback = cn;
+                }
+                return fallback;
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    private boolean isVoiceActivityAvailable() {
         try {
             Intent i = new Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
             return i.resolveActivity(getPackageManager()) != null;
@@ -1070,20 +1116,229 @@ public class MainActivity extends Activity {
         }
     }
 
+    private boolean isVoiceRecognitionAvailable() {
+        return android.speech.SpeechRecognizer.isRecognitionAvailable(this)
+                || findInstalledRecognitionService() != null
+                || isVoiceActivityAvailable();
+    }
+
+    private void destroyActiveSpeechRecognizer() {
+        try {
+            if (activeSpeechRecognizer != null) {
+                activeSpeechRecognizer.cancel();
+                activeSpeechRecognizer.destroy();
+                activeSpeechRecognizer = null;
+            }
+        } catch (Throwable ignored) {}
+        try {
+            if (activeVoiceDialog != null && activeVoiceDialog.isShowing()) {
+                activeVoiceDialog.dismiss();
+            }
+            activeVoiceDialog = null;
+        } catch (Throwable ignored) {}
+    }
+
     private void startVoiceDial() {
-        if (!isVoiceRecognitionAvailable()) {
-            showInstallVoiceEngineDialog();
+        if (Build.VERSION.SDK_INT >= 23
+                && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_MIC_FOR_VOICE);
             return;
         }
+
+        // Layer 1: Native SpeechRecognizer bound directly to com.google.android.tts / RecognitionService!
+        // Works on Android 10 head units where "Reconhecimento e síntese de fala" is installed WITHOUT the full Google App!
+        android.content.ComponentName svcComp = findInstalledRecognitionService();
+        if (svcComp != null || android.speech.SpeechRecognizer.isRecognitionAvailable(this)) {
+            startBuiltInSpeechRecognizerDialog(svcComp);
+            return;
+        }
+
+        // Layer 2: External RecognizerIntent Activity fallback (full Google App)
+        if (isVoiceActivityAvailable()) {
+            try {
+                Intent i = new Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+                i.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                        android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+                i.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, "pt-BR");
+                i.putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT,
+                        "Diga o nome do contato ou número (ex: \"Ligar para Maria\")");
+                startActivityForResult(i, REQ_VOICE_DIAL);
+                return;
+            } catch (Exception ignored) {}
+        }
+
+        // Layer 3: Neither engine installed -> open Play Store shortcut
+        showInstallVoiceEngineDialog();
+    }
+
+    private void startBuiltInSpeechRecognizerDialog(final android.content.ComponentName svcComp) {
+        destroyActiveSpeechRecognizer();
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER_HORIZONTAL);
+        box.setPadding(dp(22), dp(18), dp(22), dp(18));
+        box.setBackgroundColor(BG_CARD);
+
+        final TextView tvMic = new TextView(this);
+        tvMic.setText("🎤");
+        tvMic.setTextSize(TypedValue.COMPLEX_UNIT_SP, 44);
+        tvMic.setGravity(Gravity.CENTER);
+        box.addView(tvMic);
+
+        final TextView tvStatus = new TextView(this);
+        tvStatus.setText("Ouvindo... Diga o nome do contato ou número");
+        tvStatus.setTextColor(ACCENT);
+        tvStatus.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        tvStatus.setTypeface(Typeface.DEFAULT_BOLD);
+        tvStatus.setGravity(Gravity.CENTER);
+        tvStatus.setPadding(0, dp(8), 0, dp(4));
+        box.addView(tvStatus);
+
+        final TextView tvPartial = new TextView(this);
+        tvPartial.setText("Ex: \"Ligar para Casa\" ou \"62 99605 0321\"");
+        tvPartial.setTextColor(TEXT_SEC);
+        tvPartial.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        tvPartial.setGravity(Gravity.CENTER);
+        tvPartial.setPadding(0, dp(4), 0, dp(12));
+        box.addView(tvPartial);
+
+        final android.widget.ProgressBar pbRms = new android.widget.ProgressBar(
+                this, null, android.R.attr.progressBarStyleHorizontal);
+        pbRms.setMax(100);
+        pbRms.setProgress(15);
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(14));
+        rlp.bottomMargin = dp(16);
+        pbRms.setLayoutParams(rlp);
+        box.addView(pbRms);
+
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        btnRow.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
+
+        final TextView btnRetry = makePillButton("↻ Ouvir Novamente", Color.parseColor("#12263A"), ACCENT, ACCENT, 14);
+        LinearLayout.LayoutParams rtp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        rtp.rightMargin = dp(8);
+        btnRetry.setLayoutParams(rtp);
+        btnRetry.setVisibility(View.GONE);
+        btnRow.addView(btnRetry);
+
+        TextView btnCancel = makePillButton("Cancelar", BG_ELEV, TEXT_PRI, BORDER, 14);
+        btnCancel.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        btnCancel.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { destroyActiveSpeechRecognizer(); }
+        });
+        btnRow.addView(btnCancel);
+        box.addView(btnRow);
+
+        activeVoiceDialog = new AlertDialog.Builder(this)
+                .setView(box)
+                .setCancelable(true)
+                .setOnCancelListener(new DialogInterface.OnCancelListener() {
+                    @Override public void onCancel(DialogInterface d) { destroyActiveSpeechRecognizer(); }
+                })
+                .create();
+        activeVoiceDialog.show();
+
         try {
-            Intent i = new Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
-            i.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                    android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-            i.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, "pt-BR");
-            i.putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT,
-                    "Diga o nome do contato ou número (ex: \"Ligar para Maria\")");
-            startActivityForResult(i, REQ_VOICE_DIAL);
-        } catch (Exception e) {
+            activeSpeechRecognizer = (svcComp != null)
+                    ? android.speech.SpeechRecognizer.createSpeechRecognizer(this, svcComp)
+                    : android.speech.SpeechRecognizer.createSpeechRecognizer(this);
+        } catch (Throwable t) {
+            try {
+                activeSpeechRecognizer = android.speech.SpeechRecognizer.createSpeechRecognizer(this);
+            } catch (Throwable t2) {
+                destroyActiveSpeechRecognizer();
+                showInstallVoiceEngineDialog();
+                return;
+            }
+        }
+
+        final Intent recIntent = new Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+        recIntent.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+        recIntent.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, "pt-BR");
+        recIntent.putExtra(android.speech.RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
+        recIntent.putExtra(android.speech.RecognizerIntent.EXTRA_MAX_RESULTS, 3);
+        recIntent.putExtra(android.speech.RecognizerIntent.EXTRA_CALLING_PACKAGE, getPackageName());
+
+        activeSpeechRecognizer.setRecognitionListener(new android.speech.RecognitionListener() {
+            @Override public void onReadyForSpeech(Bundle params) {
+                tvStatus.setText("🎤 Pode falar agora!");
+                tvStatus.setTextColor(GREEN);
+            }
+            @Override public void onBeginningOfSpeech() {
+                tvStatus.setText("🎤 Captando sua voz...");
+            }
+            @Override public void onRmsChanged(float rmsdB) {
+                int pct = Math.max(5, Math.min(100, Math.round((rmsdB + 2f) * 8.5f)));
+                pbRms.setProgress(pct);
+            }
+            @Override public void onBufferReceived(byte[] buffer) {}
+            @Override public void onEndOfSpeech() {
+                tvStatus.setText("⏳ Processando...");
+                tvStatus.setTextColor(AMBER);
+            }
+            @Override public void onError(int error) {
+                String msg;
+                switch (error) {
+                    case android.speech.SpeechRecognizer.ERROR_AUDIO:
+                        msg = "Erro ao capturar áudio do microfone da central."; break;
+                    case android.speech.SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS:
+                        msg = "Permissão de Microfone negada."; break;
+                    case android.speech.SpeechRecognizer.ERROR_NETWORK:
+                    case android.speech.SpeechRecognizer.ERROR_NETWORK_TIMEOUT:
+                        msg = "Sem conexão de internet (baixe o idioma Português offline no app Voz do Google)."; break;
+                    case android.speech.SpeechRecognizer.ERROR_NO_MATCH:
+                        msg = "Não consegui entender. Fale mais perto do microfone."; break;
+                    case android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT:
+                        msg = "Nenhuma voz detectada. Tente falar novamente."; break;
+                    case android.speech.SpeechRecognizer.ERROR_RECOGNIZER_BUSY:
+                        msg = "Microfone ocupado. Aguarde 1 segundo e tente de novo."; break;
+                    default:
+                        msg = "Serviço de voz indisponível (código " + error + ")."; break;
+                }
+                tvStatus.setText("⚠ " + msg);
+                tvStatus.setTextColor(AMBER);
+                pbRms.setProgress(0);
+                btnRetry.setVisibility(View.VISIBLE);
+            }
+            @Override public void onResults(Bundle results) {
+                ArrayList<String> matches = results != null
+                        ? results.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION) : null;
+                destroyActiveSpeechRecognizer();
+                if (matches != null && !matches.isEmpty()) {
+                    handleSpokenVoiceQuery(matches.get(0));
+                } else {
+                    Toast.makeText(MainActivity.this, "Nenhuma palavra reconhecida.", Toast.LENGTH_SHORT).show();
+                }
+            }
+            @Override public void onPartialResults(Bundle partialResults) {
+                ArrayList<String> parts = partialResults != null
+                        ? partialResults.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION) : null;
+                if (parts != null && !parts.isEmpty() && !TextUtils.isEmpty(parts.get(0))) {
+                    tvPartial.setText("\"" + parts.get(0) + "\"");
+                    tvPartial.setTextColor(TEXT_PRI);
+                }
+            }
+            @Override public void onEvent(int eventType, Bundle params) {}
+        });
+
+        btnRetry.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                btnRetry.setVisibility(View.GONE);
+                tvStatus.setText("Ouvindo... Diga o nome do contato ou número");
+                tvStatus.setTextColor(ACCENT);
+                try {
+                    if (activeSpeechRecognizer != null) activeSpeechRecognizer.startListening(recIntent);
+                } catch (Throwable ignored) {}
+            }
+        });
+
+        try {
+            activeSpeechRecognizer.startListening(recIntent);
+        } catch (Throwable e) {
+            destroyActiveSpeechRecognizer();
             showInstallVoiceEngineDialog();
         }
     }
@@ -1091,9 +1346,9 @@ public class MainActivity extends Activity {
     private void showInstallVoiceEngineDialog() {
         new AlertDialog.Builder(this)
                 .setTitle("🎤 Motor de Voz não instalado")
-                .setMessage("Esta central Android ainda não possui o reconhecimento de voz do Google instalado.\n\n"
-                        + "Toque abaixo para abrir diretamente na Google Play Store o aplicativo gratuito \"Reconhecimento e síntese de fala\" (ou o app Google) e ativar a discagem por voz!")
-                .setPositiveButton("▶ Abrir Play Store (Voz Google)", new DialogInterface.OnClickListener() {
+                .setMessage("Esta central Android ainda não possui um serviço de reconhecimento de voz ativo.\n\n"
+                        + "Toque abaixo para instalar na Play Store \"Reconhecimento e síntese de fala\" (Google) ou o \"App Google\".")
+                .setPositiveButton("▶ Play Store (Voz Google)", new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface d, int w) {
                         openPlayStorePackage("com.google.android.tts");
                     }
@@ -1129,56 +1384,63 @@ public class MainActivity extends Activity {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == REQ_VOICE_DIAL && resultCode == RESULT_OK && data != null) {
             ArrayList<String> matches = data.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS);
-            if (matches == null || matches.isEmpty()) return;
-            String spoken = matches.get(0).trim();
-            String cleaned = spoken.toLowerCase(new Locale("pt", "BR"))
-                    .replace("ligar para ", "")
-                    .replace("chamar ", "")
-                    .replace("telefonar para ", "")
-                    .replace("discar para ", "")
-                    .replace("discar ", "")
-                    .trim();
+            if (matches != null && !matches.isEmpty()) {
+                handleSpokenVoiceQuery(matches.get(0));
+            }
+        }
+    }
 
-            // 1. Check if spoken text is a phone number
-            String digitsOnly = cleaned.replaceAll("[^0-9]", "");
-            if (digitsOnly.length() >= 3 && digitsOnly.length() >= cleaned.replace(" ", "").length() - 2) {
-                dialedBuffer.setLength(0);
-                dialedBuffer.append(digitsOnly);
-                updateDialerDisplay();
-                confirmAndDialEmergency("Discagem por Voz", digitsOnly);
-                return;
-            }
+    private void handleSpokenVoiceQuery(String rawSpoken) {
+        if (TextUtils.isEmpty(rawSpoken)) return;
+        String spoken = rawSpoken.trim();
+        String cleaned = spoken.toLowerCase(new Locale("pt", "BR"))
+                .replace("ligar para ", "")
+                .replace("ligar pra ", "")
+                .replace("chamar ", "")
+                .replace("telefonar para ", "")
+                .replace("discar para ", "")
+                .replace("discar ", "")
+                .trim();
 
-            // 2. Search contacts by name
-            List<FoneStore.ContactItem> all = store.loadAllContacts();
-            List<FoneStore.ContactItem> found = new ArrayList<FoneStore.ContactItem>();
-            for (FoneStore.ContactItem c : all) {
-                if (c.name != null && c.name.toLowerCase(new Locale("pt", "BR")).contains(cleaned)) {
-                    found.add(c);
-                }
+        // 1. Check if spoken text is a phone number
+        String digitsOnly = cleaned.replaceAll("[^0-9]", "");
+        if (digitsOnly.length() >= 3 && digitsOnly.length() >= cleaned.replace(" ", "").length() - 2) {
+            dialedBuffer.setLength(0);
+            dialedBuffer.append(digitsOnly);
+            updateDialerDisplay();
+            confirmAndDialEmergency("Discagem por Voz", digitsOnly);
+            return;
+        }
+
+        // 2. Search contacts by name
+        List<FoneStore.ContactItem> all = store.loadAllContacts();
+        List<FoneStore.ContactItem> found = new ArrayList<FoneStore.ContactItem>();
+        for (FoneStore.ContactItem c : all) {
+            if (c.name != null && c.name.toLowerCase(new Locale("pt", "BR")).contains(cleaned)) {
+                found.add(c);
             }
-            if (found.size() == 1) {
-                FoneStore.ContactItem c = found.get(0);
-                confirmAndDialEmergency(c.name, c.phone);
-            } else if (found.size() > 1) {
-                final List<FoneStore.ContactItem> picks = found;
-                String[] labels = new String[picks.size()];
-                for (int k = 0; k < picks.size(); k++) {
-                    labels[k] = picks.get(k).name + " — " + picks.get(k).phone;
-                }
-                new AlertDialog.Builder(this)
-                        .setTitle("🎤 Escolha o contato para \"" + spoken + "\"")
-                        .setItems(labels, new DialogInterface.OnClickListener() {
-                            @Override public void onClick(DialogInterface d, int which) {
-                                FoneStore.ContactItem c = picks.get(which);
-                                startOutgoingCall(c.name, c.phone);
-                            }
-                        })
-                        .setNegativeButton("Cancelar", null)
-                        .show();
-            } else {
-                Toast.makeText(this, "Nenhum contato encontrado para: \"" + spoken + "\"", Toast.LENGTH_LONG).show();
+        }
+        if (found.size() == 1) {
+            FoneStore.ContactItem c = found.get(0);
+            confirmAndDialEmergency(c.name, c.phone);
+        } else if (found.size() > 1) {
+            final List<FoneStore.ContactItem> picks = found;
+            String[] labels = new String[picks.size()];
+            for (int k = 0; k < picks.size(); k++) {
+                labels[k] = picks.get(k).name + " — " + picks.get(k).phone;
             }
+            new AlertDialog.Builder(this)
+                    .setTitle("🎤 Escolha o contato para \"" + spoken + "\"")
+                    .setItems(labels, new DialogInterface.OnClickListener() {
+                        @Override public void onClick(DialogInterface d, int which) {
+                            FoneStore.ContactItem c = picks.get(which);
+                            startOutgoingCall(c.name, c.phone);
+                        }
+                    })
+                    .setNegativeButton("Cancelar", null)
+                    .show();
+        } else {
+            Toast.makeText(this, "Entendi \"" + spoken + "\", mas nenhum contato com esse nome está salvo na agenda.", Toast.LENGTH_LONG).show();
         }
     }
 
@@ -2464,15 +2726,72 @@ public class MainActivity extends Activity {
     }
 
     private void triggerPhonebookSyncAndRefresh() {
+        triggerPhonebookSyncAndRefresh(false);
+    }
+
+    private void triggerPhonebookSyncAndRefresh(final boolean silent) {
+        if (isSyncingPbap) {
+            if (!silent) Toast.makeText(this, "Sincronização Bluetooth já em andamento...", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        isSyncingPbap = true;
         btHelper.triggerPhonebookSync();
-        int vcf = store.importVcfIfPresent();
-        String msg = vcf > 0
-                ? ("Sincronização Bluetooth enviada + " + vcf + " contato(s) do VCF importados!")
-                : "Solicitação de sincronização da agenda enviada ao celular Bluetooth.";
-        Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
-        uiHandler.postDelayed(new Runnable() {
-            @Override public void run() { refreshActiveTab(); }
-        }, 900);
+        final BluetoothPhoneHelper.BtDeviceInfo conn = btHelper.getConnectedPhone();
+        if (!silent) {
+            String targetName = conn != null ? conn.name : "celular Bluetooth";
+            Toast.makeText(this, "Sincronizando agenda e chamadas de " + targetName + " (PBAP)...", Toast.LENGTH_SHORT).show();
+        }
+
+        new Thread(new Runnable() {
+            @Override public void run() {
+                final int vcfCount = store.importVcfIfPresent();
+                final int oemCount = store.importFromOemBluetoothProviders();
+                final PbapSyncClient.SyncResult pbap = (conn != null)
+                        ? PbapSyncClient.syncFromPhone(conn.address, store) : null;
+                isSyncingPbap = false;
+
+                uiHandler.post(new Runnable() {
+                    @Override public void run() {
+                        updateMissedTabBadge();
+                        refreshActiveTab();
+                        if (silent) return;
+
+                        int totalNewContacts = vcfCount + oemCount + (pbap != null ? pbap.contactsSynced : 0);
+                        int totalNewCalls = pbap != null ? pbap.callsSynced : 0;
+
+                        if (totalNewContacts > 0 || totalNewCalls > 0) {
+                            Toast.makeText(MainActivity.this,
+                                    "✓ Sincronizado: " + totalNewContacts + " contato(s) e " + totalNewCalls + " chamada(s)!",
+                                    Toast.LENGTH_LONG).show();
+                        } else if (conn != null) {
+                            String detail = (pbap != null && !TextUtils.isEmpty(pbap.message))
+                                    ? pbap.message
+                                    : "Nenhum contato retornado pelo celular.";
+                            new AlertDialog.Builder(MainActivity.this)
+                                    .setTitle("📱 Liberar Agenda no " + conn.name)
+                                    .setMessage(detail + "\n\n"
+                                            + "📌 Passo rápido no iPhone (iOS):\n"
+                                            + "1. Abra Ajustes → Bluetooth no iPhone\n"
+                                            + "2. Toque no ícone (i) ao lado da central\n"
+                                            + "3. Ative 'Sincronizar Contatos' (marque Favoritos, Recentes e Todos os Contatos)\n"
+                                            + "4. Depois toque em 'Tentar Novamente' abaixo!\n\n"
+                                            + "💡 Dica alternativa: você também pode exportar seus contatos (.vcf) e enviar pelo Portal Web REGISCAR para a pasta Downloads.")
+                                    .setPositiveButton("↻ Tentar Novamente", new DialogInterface.OnClickListener() {
+                                        @Override public void onClick(DialogInterface d, int w) {
+                                            triggerPhonebookSyncAndRefresh(false);
+                                        }
+                                    })
+                                    .setNegativeButton("Fechar", null)
+                                    .show();
+                        } else {
+                            Toast.makeText(MainActivity.this,
+                                    "Conecte seu celular no Bluetooth da central para sincronizar a agenda (ou coloque um arquivo .vcf em /Download).",
+                                    Toast.LENGTH_LONG).show();
+                        }
+                    }
+                });
+            }
+        }).start();
     }
 
     private void checkUpdatesDialog() {
