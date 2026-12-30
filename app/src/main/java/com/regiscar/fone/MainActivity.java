@@ -98,9 +98,10 @@ public class MainActivity extends Activity {
     private String contactsSearchQuery = "";
     private final StringBuilder dialedBuffer = new StringBuilder();
 
-    // Top bar widgets
-    private TextView[] tabButtons = new TextView[4];
+    // Top bar widgets (Drive-Safe 3.0: 3 primary tabs + BT pill + ☰ Mais + Home)
+    private TextView[] tabButtons = new TextView[3];
     private TextView btStatusPill;
+    private TextView btnMoreTop;
 
     // Main content container
     private FrameLayout contentHost;
@@ -375,7 +376,7 @@ public class MainActivity extends Activity {
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52)));
+        bar.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(56)));
 
         // Brand
         TextView brand = new TextView(this);
@@ -390,27 +391,27 @@ public class MainActivity extends Activity {
         if (isPort) {
             tabsHolder.setOrientation(LinearLayout.HORIZONTAL);
             tabsHolder.setGravity(Gravity.CENTER_VERTICAL);
-            LinearLayout.LayoutParams thp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(50));
+            LinearLayout.LayoutParams thp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52));
             thp.topMargin = dp(8);
             tabsHolder.setLayoutParams(thp);
         }
 
-        // DRIVE-SAFE 2.0 Tabs (50dp tall, bold 15sp, generous 8dp gaps)
+        // DRIVE-SAFE 3.0 Primary Tabs (3 giant 52dp tabs; Bluetooth/Sync/VCF/OTA grouped cleanly in ☰ Mais!)
         String[] labels = isPort
-                ? new String[]{"Teclado", "Contatos", "Chamadas", "Bluetooth"}
-                : new String[]{"Teclado & Favoritos", "Contatos", "Chamadas", "Bluetooth"};
+                ? new String[]{"Teclado", "Contatos", "Chamadas"}
+                : new String[]{"Teclado & Favoritos", "Contatos", "Chamadas"};
         for (int i = 0; i < labels.length; i++) {
             final int idx = i;
             TextView t = new TextView(this);
             t.setText(labels[i]);
-            t.setTextSize(TypedValue.COMPLEX_UNIT_SP, isPort ? 14 : 15);
+            t.setTextSize(TypedValue.COMPLEX_UNIT_SP, isPort ? 15 : 16);
             t.setTypeface(Typeface.DEFAULT_BOLD);
             t.setGravity(Gravity.CENTER);
-            t.setPadding(dp(isPort ? 8 : 16), dp(10), dp(isPort ? 8 : 16), dp(10));
+            t.setPadding(dp(isPort ? 10 : 20), dp(10), dp(isPort ? 10 : 20), dp(10));
             LinearLayout.LayoutParams lp = isPort
-                    ? new LinearLayout.LayoutParams(0, dp(48), 1f)
-                    : new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48));
-            if (i < labels.length - 1 || !isPort) lp.rightMargin = dp(8);
+                    ? new LinearLayout.LayoutParams(0, dp(52), 1f)
+                    : new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(52));
+            if (i < labels.length - 1 || !isPort) lp.rightMargin = dp(10);
             t.setLayoutParams(lp);
             t.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) { switchTab(idx); }
@@ -424,7 +425,7 @@ public class MainActivity extends Activity {
         sp.setLayoutParams(new LinearLayout.LayoutParams(0, 1, 1f));
         bar.addView(sp);
 
-        // BT Status Pill
+        // BT Status Pill (tapping opens Bluetooth screen)
         btStatusPill = new TextView(this);
         btStatusPill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         btStatusPill.setTypeface(Typeface.DEFAULT_BOLD);
@@ -432,29 +433,31 @@ public class MainActivity extends Activity {
         btStatusPill.setPadding(dp(12), dp(8), dp(12), dp(8));
         btStatusPill.setSingleLine(true);
         btStatusPill.setEllipsize(TextUtils.TruncateAt.END);
-        btStatusPill.setMaxWidth(dp(isPort ? 170 : 235));
+        btStatusPill.setMaxWidth(dp(isPort ? 155 : 220));
         LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, dp(46));
-        bp.rightMargin = dp(8);
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(50));
+        bp.rightMargin = dp(10);
         btStatusPill.setLayoutParams(bp);
         btStatusPill.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { switchTab(TAB_BLUETOOTH); }
         });
         bar.addView(btStatusPill);
 
-        // Update button
-        TextView btnUpd = makePillButton("Atualizar", BG_ELEV, TEXT_PRI, BORDER, 13);
-        LinearLayout.LayoutParams ulp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(46));
-        ulp.rightMargin = dp(8);
-        btnUpd.setLayoutParams(ulp);
-        btnUpd.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { checkUpdatesDialog(); }
+        // DRIVE-SAFE 3.0 Grouped Menu Button (☰ Mais: Bluetooth / Sincronizar Agenda / Importar VCF / Atualizar)
+        btnMoreTop = makePillButton("☰ Mais", Color.parseColor("#132D42"), ACCENT, ACCENT, 15);
+        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(50));
+        mlp.rightMargin = dp(10);
+        btnMoreTop.setLayoutParams(mlp);
+        btnMoreTop.setPadding(dp(16), 0, dp(16), 0);
+        btnMoreTop.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { showMoreMenuDialog(); }
         });
-        bar.addView(btnUpd);
+        bar.addView(btnMoreTop);
 
         // Home button
-        TextView btnHome = makePillButton("Home", Color.parseColor("#1D334A"), ACCENT, ACCENT, 14);
-        btnHome.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(46)));
+        TextView btnHome = makePillButton("Home", Color.parseColor("#1D334A"), TEXT_PRI, BORDER, 15);
+        btnHome.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(50)));
+        btnHome.setPadding(dp(16), 0, dp(16), 0);
         btnHome.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { goHome(); }
         });
@@ -466,14 +469,140 @@ public class MainActivity extends Activity {
         return wrap;
     }
 
+    private void showMoreMenuDialog() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(16), dp(14), dp(16), dp(14));
+        root.setBackgroundColor(BG_CARD);
+
+        TextView title = new TextView(this);
+        title.setText("☰ Mais Opções — RegisCar Fone");
+        title.setTextColor(ACCENT);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setPadding(0, 0, 0, dp(12));
+        root.addView(title);
+
+        final AlertDialog dlg = new AlertDialog.Builder(this).setView(root).create();
+
+        // 2x2 Drive-Safe XL Action Grid (74dp tall buttons!)
+        LinearLayout row1 = new LinearLayout(this);
+        row1.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams r1Lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(74));
+        r1Lp.bottomMargin = dp(10);
+        row1.setLayoutParams(r1Lp);
+
+        TextView bBt = makeMoreTile("📶  Bluetooth\nParear & Status", activeTab == TAB_BLUETOOTH ? Color.parseColor("#113247") : BG_ELEV, ACCENT, ACCENT);
+        LinearLayout.LayoutParams lp1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        lp1.rightMargin = dp(10);
+        bBt.setLayoutParams(lp1);
+        bBt.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                dlg.dismiss();
+                switchTab(TAB_BLUETOOTH);
+            }
+        });
+        row1.addView(bBt);
+
+        TextView bSync = makeMoreTile("↻  Sincronizar\nAgenda Bluetooth", BG_ELEV, GREEN, BORDER);
+        bSync.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        bSync.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                dlg.dismiss();
+                triggerPhonebookSyncAndRefresh();
+            }
+        });
+        row1.addView(bSync);
+        root.addView(row1);
+
+        LinearLayout row2 = new LinearLayout(this);
+        row2.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams r2Lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(74));
+        r2Lp.bottomMargin = dp(10);
+        row2.setLayoutParams(r2Lp);
+
+        TextView bVcf = makeMoreTile("📂  Importar VCF\ncontatos.vcf", BG_ELEV, AMBER, BORDER);
+        LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        lp2.rightMargin = dp(10);
+        bVcf.setLayoutParams(lp2);
+        bVcf.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                dlg.dismiss();
+                int n = store.importVcfIfPresent();
+                if (n > 0) {
+                    Toast.makeText(MainActivity.this, n + " contato(s) importado(s) do contatos.vcf!", Toast.LENGTH_LONG).show();
+                    refreshActiveTab();
+                } else {
+                    Toast.makeText(MainActivity.this, "Coloque seu arquivo em /sdcard/RegisCar/fone/contatos.vcf", Toast.LENGTH_LONG).show();
+                }
+            }
+        });
+        row2.addView(bVcf);
+
+        TextView bUpd = makeMoreTile("⬆  Atualizar App\nGitHub OTA", BG_ELEV, TEXT_PRI, BORDER);
+        bUpd.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        bUpd.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                dlg.dismiss();
+                checkUpdatesDialog();
+            }
+        });
+        row2.addView(bUpd);
+        root.addView(row2);
+
+        // Extra helper button if speech engine is missing on this head unit
+        if (!isVoiceRecognitionAvailable()) {
+            TextView bVoicePkg = makePillButton("🎤 Instalar Motor de Voz Google (Play Store)", Color.parseColor("#182A3B"), ACCENT, ACCENT, 14);
+            LinearLayout.LayoutParams vpLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52));
+            vpLp.bottomMargin = dp(10);
+            bVoicePkg.setLayoutParams(vpLp);
+            bVoicePkg.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    dlg.dismiss();
+                    openPlayStorePackage("com.google.android.tts");
+                }
+            });
+            root.addView(bVoicePkg);
+        }
+
+        TextView bClose = makePillButton("Fechar", BG_MAIN, TEXT_SEC, BORDER, 14);
+        bClose.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
+        bClose.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { dlg.dismiss(); }
+        });
+        root.addView(bClose);
+
+        dlg.show();
+    }
+
+    private TextView makeMoreTile(String text, int bgColor, int fgColor, int strokeColor) {
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextColor(fgColor);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        tv.setTypeface(Typeface.DEFAULT_BOLD);
+        tv.setGravity(Gravity.CENTER);
+        tv.setPadding(dp(10), dp(8), dp(10), dp(8));
+        tv.setBackground(roundRect(bgColor, strokeColor, dp(14), dp(1)));
+        return tv;
+    }
+
     private void switchTab(int tab) {
         activeTab = tab;
         for (int i = 0; i < tabButtons.length; i++) {
+            if (tabButtons[i] == null) continue;
             boolean sel = (i == tab);
             tabButtons[i].setBackground(roundRect(
                     sel ? Color.parseColor("#113247") : BG_CARD,
-                    sel ? ACCENT : BORDER, dp(10), dp(sel ? 2 : 1)));
+                    sel ? ACCENT : BORDER, dp(12), dp(sel ? 2 : 1)));
             tabButtons[i].setTextColor(sel ? ACCENT : TEXT_SEC);
+        }
+        if (btnMoreTop != null) {
+            boolean inBt = (tab == TAB_BLUETOOTH);
+            btnMoreTop.setBackground(roundRect(
+                    inBt ? Color.parseColor("#113247") : Color.parseColor("#132D42"),
+                    inBt ? GREEN : ACCENT, dp(12), dp(inBt ? 2 : 1)));
+            btnMoreTop.setTextColor(inBt ? GREEN : ACCENT);
         }
         updateMissedTabBadge();
 
@@ -932,7 +1061,20 @@ public class MainActivity extends Activity {
                 .show();
     }
 
+    private boolean isVoiceRecognitionAvailable() {
+        try {
+            Intent i = new Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+            return i.resolveActivity(getPackageManager()) != null;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     private void startVoiceDial() {
+        if (!isVoiceRecognitionAvailable()) {
+            showInstallVoiceEngineDialog();
+            return;
+        }
         try {
             Intent i = new Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
             i.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,
@@ -942,7 +1084,43 @@ public class MainActivity extends Activity {
                     "Diga o nome do contato ou número (ex: \"Ligar para Maria\")");
             startActivityForResult(i, REQ_VOICE_DIAL);
         } catch (Exception e) {
-            Toast.makeText(this, "Reconhecimento de voz não instalado nesta central Android.", Toast.LENGTH_LONG).show();
+            showInstallVoiceEngineDialog();
+        }
+    }
+
+    private void showInstallVoiceEngineDialog() {
+        new AlertDialog.Builder(this)
+                .setTitle("🎤 Motor de Voz não instalado")
+                .setMessage("Esta central Android ainda não possui o reconhecimento de voz do Google instalado.\n\n"
+                        + "Toque abaixo para abrir diretamente na Google Play Store o aplicativo gratuito \"Reconhecimento e síntese de fala\" (ou o app Google) e ativar a discagem por voz!")
+                .setPositiveButton("▶ Abrir Play Store (Voz Google)", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) {
+                        openPlayStorePackage("com.google.android.tts");
+                    }
+                })
+                .setNeutralButton("App Google", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) {
+                        openPlayStorePackage("com.google.android.googlequicksearchbox");
+                    }
+                })
+                .setNegativeButton("Fechar", null)
+                .show();
+    }
+
+    private void openPlayStorePackage(String pkg) {
+        try {
+            Intent market = new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + pkg));
+            market.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(market);
+        } catch (Exception e) {
+            try {
+                Intent web = new Intent(Intent.ACTION_VIEW,
+                        Uri.parse("https://play.google.com/store/apps/details?id=" + pkg));
+                web.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(web);
+            } catch (Exception e2) {
+                Toast.makeText(this, "Abra a Google Play Store e busque por: Reconhecimento e síntese de fala", Toast.LENGTH_LONG).show();
+            }
         }
     }
 
